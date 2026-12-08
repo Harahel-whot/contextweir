@@ -1,6 +1,6 @@
 # ContextWeir and PromptAssay
 
-<!-- ContextWeir 0.6.0.0 and PromptAssay 0.4.1.0, built 25 Nov 2026. Part of the Wellspring tools.
+<!-- ContextWeir 0.6.0.0 and PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
      Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
      Licence: CC BY 4.0 (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir -->
 
@@ -70,7 +70,17 @@ folder) and an **About** button.
 - **"Skip this screen next time"** starts recording as soon as ContextWeir opens.
 - **Keyboard:** Alt+S start, Alt+P pause/resume, Alt+R restart, Alt+1-5 tabs, `?` for the list.
   In PromptAssay: arrows between requests (Shift for flagged ones), Home/End, F flagged only,
-  L live, E open all sections, `?` for the list.
+  L live, E open all sections, P package, `?` for the list.
+
+## Sharing turns, and telling chats apart (PromptAssay 0.5)
+
+- **Package** saves every turn from a first turn to a last one, across sessions, as one
+  `.pa-package.jsonl` file to send (it holds those turns' full prompts and replies). Whoever gets it
+  puts it in PromptAssay's `imports` folder, where it opens as a session marked "imported", labelled
+  with the lorebook and card pieces the package carries.
+- **Run tags:** a card or script can write `[[run:20261209-111012-417]]` into its prompt. PromptAssay
+  then filters a session by run, so two people on one model, or two test runs at once, can be told
+  apart. The pattern is a setting (`runTagPattern`), so any card can use its own form.
 
 ### Model servers on another computer
 
@@ -129,7 +139,8 @@ check a screenshot before you share it.
 - Both tools listen only on 127.0.0.1 (this computer).
 - A web page open in your browser cannot read your logs or change settings through them.
 - Only ContextWeir's own window can change its settings or rules.
-- PromptAssay only reads, apart from remembering "Don't show this again".
+- PromptAssay only reads, apart from remembering "Don't show this again". A package is saved by
+  your browser as a download; received packages are read from the imports folder, never uploaded.
 - No packages, no auto-update, nothing sent anywhere you did not choose.
 
 Never expose SillyTavern or these tools to the internet. If you use remote access (for example

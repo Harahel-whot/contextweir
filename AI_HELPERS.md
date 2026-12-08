@@ -1,6 +1,6 @@
 # ContextWeir and PromptAssay: a guide for AI assistants
 
-<!-- ContextWeir 0.6.0.0 and PromptAssay 0.4.1.0, built 25 Nov 2026. Part of the Wellspring tools.
+<!-- ContextWeir 0.6.0.0 and PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
      Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
      Licence: CC BY 4.0 (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir -->
 
@@ -113,9 +113,11 @@ do not compile. **Always run `--check` after editing a file.**
 
 Unknown keys are refused. PromptAssay's `promptassay/settings.json` has only `logDirs` (a list of
 folders with sessions), `worldsDir` and `charactersDir` (SillyTavern's lorebook and character
-folders, for labelling), `showDemo` (true/false), `instructDir` and `showThanks` (true/false; the
-thank-you note). It is read at start; restart PromptAssay
-after editing it.
+folders, for labelling), `showDemo` (true/false), `instructDir`, `showThanks` (true/false; the
+thank-you note), `runTagPattern` (the run tag's pattern, default `\\[\\[run:([A-Za-z0-9._-]{1,40})\\]\\]`;
+empty = off) and `importDir` (where received `.pa-package.jsonl` packages are read from, default
+`imports`). It is read at start; restart PromptAssay after editing it. Package format: the header
+comment of `promptassay/lib/packages.js`.
 
 ## Flag rules (rules.json, or a rule file to import)
 

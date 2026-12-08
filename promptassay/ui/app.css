@@ -1,4 +1,4 @@
-/* PromptAssay 0.4.1.0, built 25 Nov 2026. Part of the Wellspring tools.
+/* PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
    Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
    Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir */
 /* PromptAssay window. Plain CSS, no external fonts or files. */
@@ -166,3 +166,12 @@ dialog.thanks p { margin: 8px 0; }
 dialog.thanks .links a { color: var(--accent, #7fb3d5); }
 dialog.thanks .disclaimer { border-top: 1px solid var(--line); padding-top: 8px; }
 dialog .buttons.spread { justify-content: space-between; align-items: center; flex-wrap: wrap; }
+/* Package window (0.5.0.0) */
+dialog .exrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; font-size: 13px; }
+dialog .exrow .exlabel { width: 70px; color: var(--muted, #9aa4b2); }
+dialog .exrow button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 3px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+dialog .exrow input[type=number] { width: 7em; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+dialog .explan { font-size: 13px; margin: 10px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); min-height: 1.4em; }
+dialog .explan.problem { border-color: var(--warning); }
+dialog .buttons a.button.off { opacity: .45; pointer-events: none; }
+.v.imported { color: var(--warning); }

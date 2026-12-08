@@ -1,4 +1,4 @@
-// PromptAssay 0.4.1.0, built 25 Nov 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
@@ -98,6 +98,26 @@ const CODES = {
     title: 'running.json could not be written',
     means: 'The Start file finds a running PromptAssay through running.json. Writing it failed, so the Start file may open the wrong window.',
     fix: 'Check the PromptAssay folder is not read-only.',
+  },
+  'PA-RUN-PATTERN': {
+    title: 'The run tag pattern was refused',
+    means: 'The "runTagPattern" setting is not a usable pattern: too long, not valid, or shaped in a way that can freeze a search (a repeated group such as (a+)+, or a back-reference). Run tags are off until it is fixed.',
+    fix: 'Fix "runTagPattern" in settings.json and start PromptAssay again. Delete the line to get the default, [[run:...]].',
+  },
+  'PA-PACKAGE-BAD': {
+    title: 'A received package could not be read (in full)',
+    means: 'A file in the imports folder is not a PromptAssay package, is from a newer PromptAssay, is larger than 1 GB, or has turn lines that could not be read (those are skipped).',
+    fix: 'Ask the sender to save the package again with PromptAssay 0.5 or newer, and check the file was not cut short while it was sent.',
+  },
+  'PA-EXPORT-RANGE': {
+    title: 'That range cannot be packaged',
+    means: 'The first and last turn must come from your own sessions (not from a received package, and not mixing the made-up demo with real sessions), and the range must hold at least one turn (with that run tag, if one is picked).',
+    fix: 'Pick the first and last turn again in the Package window.',
+  },
+  'PA-EXPORT-FAILED': {
+    title: 'The package could not be saved',
+    means: 'Something went wrong while the package was being written (often a log file that changed or was moved meanwhile).',
+    fix: 'Try again. If it keeps failing, save a diagnostic report.',
   },
   'UNKNOWN': {
     title: 'Something unexpected went wrong',

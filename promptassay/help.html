@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- PromptAssay 0.4.1.0, built 25 Nov 2026. Part of the Wellspring tools.
+<!-- PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
      Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
      Licence: CC BY 4.0 (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir -->
 <html lang="en">
@@ -25,7 +25,7 @@
 <body>
 <main>
 <h1>PromptAssay help</h1>
-<p class="muted">The reader. Version 0.4.1.0 (prototype), built 25 Nov 2026. This file is also in the PromptAssay folder as <code>help.html</code>.</p>
+<p class="muted">The reader. Version 0.5.0.0 (prototype), built 9 Dec 2026. This file is also in the PromptAssay folder as <code>help.html</code>.</p>
 <nav><a href="#what">What it does</a><a href="#start">Start and stop</a><a href="#demo">Demo</a><a href="#reading">Reading a request</a><a href="#pieces">Exact text</a><a href="#keys">Keys</a><a href="#versions">Versions</a><a href="#warnings">Warnings</a><a href="#thanks">Thank-you note</a><a href="#settings">Settings</a><a href="#privacy">Privacy</a><a href="#trouble">Problems</a><a href="#codes">Error codes</a><a href="#report">Diagnostic report</a></nav>
 
 <h2 id="what">What it does</h2>
@@ -85,6 +85,23 @@
 <p>Click any tag (or any name under <b>+ entered</b>). A popup shows that piece <b>exactly as it was sent</b>: macros such as <code>{{user}}</code> already filled in, its size and where it sits in the message. <b>Copy text</b> copies it; <b>Show in the prompt</b> opens the message and marks the piece inside it.</p>
 <div class="box">The popup shows lorebook entries exactly as written, including any secret lines. Do not share screenshots of it if your card has secrets.</div>
 
+<h2 id="runs">Run tags: telling chats apart</h2>
+<p>When two people play on one model, or two test runs go at once, their turns land in the same ContextWeir session. A card or script can mark its prompts with a short <b>run tag</b>, by default written like this anywhere in the prompt (best on its own line at the start of the first system message):</p>
+<pre>[[run:20261209-111012-417]]</pre>
+<p>Any letters, digits, <code>.</code> <code>_</code> <code>-</code>, up to 40 characters. A tag made from the clock when the chat starts (date, time, a few random digits) never repeats. PromptAssay finds the tag as it reads each request, older logs included. When a session's turns carry tags, an <b>all runs</b> filter appears in the header: pick a run to see only its turns. Each request's facts line says its run. The tag stays in the prompt, so the model sees it; a few characters, and harmless.</p>
+<p>Your own cards can use a different form: set <code>runTagPattern</code> in settings.json (see Settings). PromptAssay refuses patterns that could freeze a search (<a href="#PA-RUN-PATTERN">PA-RUN-PATTERN</a>).</p>
+
+<h2 id="packages">Packages: sharing a range of turns</h2>
+<p><b>Package</b> (or <code>P</code>) saves a range of turns as one file to send to someone, for example a tester sending their game to the person who made it.</p>
+<ul>
+  <li><b>First turn</b> and <b>Last turn</b>: a session and a turn number each. Everything between them goes in, across every session in between (ContextWeir starts a new session at each Start or Restart). <b>the request on show</b> fills in the one you are looking at; <b>its first</b> / <b>its last</b> the ends of that session.</li>
+  <li><b>Run</b>: only the turns with one run tag, if the turns carry tags.</li>
+  <li><b>Include the lorebook entries and card fields these turns used</b> (on by default): the file then carries the text of those pieces, so whoever opens it sees the same labels without your files. Only pieces that appear in the turns go in, not your whole library.</li>
+</ul>
+<p>The window says how many turns from how many sessions, and about how large. <b>Save the package</b> saves a <code>.pa-package.jsonl</code> file through your browser, like any download. <b>The file holds the full prompts and replies of those turns</b>, as they were sent: everything typed, everything in your card and lorebook that went into them. Look before you send it.</p>
+<h3>Opening a package you were sent</h3>
+<p>Put the file in PromptAssay's <code>imports</code> folder (inside the <code>promptassay</code> folder; <code>importDir</code> in settings.json moves it). It appears in the session list as <b>imported: …</b>. Its turns are numbered 1, 2, 3… in the package; each says where it came from (<b>from session_… #12</b>). The line under the header says who made it, the range, and each session's versions. Labels come from the pieces in the package. A package is read as untrusted: anything odd in it is cleaned or skipped (<a href="#PA-PACKAGE-BAD">PA-PACKAGE-BAD</a>), and PromptAssay never changes the file.</p>
+
 <h2 id="keys">Moving around and keyboard shortcuts</h2>
 <p><b>◀ Previous</b> and <b>Next ▶</b> at the top of each request step through the requests, within whatever filters are on. Click any mark on the timeline to jump to that request; the timeline scrolls sideways to keep the current one in view.</p>
 <table>
@@ -98,6 +115,7 @@
   <tr><td><code>0</code> <code>1</code> <code>2</code> <code>3</code></td><td>All requests / story turns / Summarize / script requests</td></tr>
   <tr><td><code>E</code></td><td>Open or close all sections of the request</td></tr>
   <tr><td><code>B</code></td><td>Text completion: the prompt as one block / as sections</td></tr>
+  <tr><td><code>P</code></td><td>Package: save a range of turns to share</td></tr>
   <tr><td><code>?</code></td><td>The list of shortcuts (also the <b>Keys</b> button)</td></tr>
 </table>
 
@@ -126,12 +144,14 @@
   <tr><td><code>instructDir</code></td><td>optional: SillyTavern's instruct preset folder, for taking text-completion prompts apart. Left empty, the <code>instruct</code> folder beside <code>worldsDir</code> is used if there is one; otherwise the built-in templates</td></tr>
   <tr><td><code>showDemo</code></td><td><code>true</code> (the default) lists the made-up demo session at the bottom; <code>false</code> hides it</td></tr>
   <tr><td><code>showThanks</code></td><td><code>true</code> (the default) shows the thank-you note when the window opens; the note's "Don't show this again" sets it to <code>false</code></td></tr>
+  <tr><td><code>runTagPattern</code></td><td>the pattern of a run tag; the first <code>(…)</code> group is the tag (the whole match if there is none). Default <code>\\[\\[run:([A-Za-z0-9._-]{1,40})\\]\\]</code> (in JSON every backslash is doubled). Empty: no run tags. At most 200 characters; no repeated groups such as <code>(a+)+</code> and no back-references. Only the first 20,000 characters of each message are searched</td></tr>
+  <tr><td><code>importDir</code></td><td>the folder received packages are read from (default <code>imports</code>, inside the PromptAssay folder; made at start if missing)</td></tr>
 </table>
 <p>Folders can be written relative to the PromptAssay folder or in full. Without <code>worldsDir</code> and <code>charactersDir</code>, sections are labelled by position only.</p>
 
 <h2 id="privacy">Privacy and safety</h2>
 <ul>
-  <li>PromptAssay runs only on this computer (127.0.0.1) and only reads. The one thing it writes is <code>showThanks</code> in its own settings.json, when you tick "Don't show this again". It needs no internet and sends nothing anywhere.</li>
+  <li>PromptAssay runs only on this computer (127.0.0.1) and only reads. The one thing it writes is <code>showThanks</code> in its own settings.json, when you tick "Don't show this again". A package you save is written by your browser as a download; received packages are only read from the imports folder, never uploaded. It needs no internet and sends nothing anywhere.</li>
   <li>Web pages in your browser cannot read your logs through it, or make it write anything; only its own window can hide the note.</li>
   <li>Logs hold full prompts in plain text. Keep them private.</li>
 </ul>
@@ -164,6 +184,10 @@
 <tr id="PA-REFUSED-ORIGIN"><td><code>PA-REFUSED-ORIGIN</code></td><td><b>A request from another page was refused.</b> A page that is not PromptAssay's own window tried to read your logs. Only the window itself may.</td><td>Nothing to do if you did not expect it.</td></tr>
 <tr id="PA-READ-ONLY"><td><code>PA-READ-ONLY</code></td><td><b>A request to change something was refused.</b> PromptAssay only reads. Something tried to send it data (anything but a plain read).</td><td>Nothing to do if you did not expect it.</td></tr>
 <tr id="PA-RUNNING-FILE"><td><code>PA-RUNNING-FILE</code></td><td><b>running.json could not be written.</b> The Start file finds a running PromptAssay through running.json. Writing it failed, so the Start file may open the wrong window.</td><td>Check the PromptAssay folder is not read-only.</td></tr>
+<tr id="PA-RUN-PATTERN"><td><code>PA-RUN-PATTERN</code></td><td><b>The run tag pattern was refused.</b> The "runTagPattern" setting is not a usable pattern: too long, not valid, or shaped in a way that can freeze a search (a repeated group such as (a+)+, or a back-reference). Run tags are off until it is fixed.</td><td>Fix "runTagPattern" in settings.json and start PromptAssay again. Delete the line to get the default, [[run:...]].</td></tr>
+<tr id="PA-PACKAGE-BAD"><td><code>PA-PACKAGE-BAD</code></td><td><b>A received package could not be read (in full).</b> A file in the imports folder is not a PromptAssay package, is from a newer PromptAssay, is larger than 1 GB, or has turn lines that could not be read (those are skipped).</td><td>Ask the sender to save the package again with PromptAssay 0.5 or newer, and check the file was not cut short while it was sent.</td></tr>
+<tr id="PA-EXPORT-RANGE"><td><code>PA-EXPORT-RANGE</code></td><td><b>That range cannot be packaged.</b> The first and last turn must come from your own sessions (not from a received package, and not mixing the made-up demo with real sessions), and the range must hold at least one turn (with that run tag, if one is picked).</td><td>Pick the first and last turn again in the Package window.</td></tr>
+<tr id="PA-EXPORT-FAILED"><td><code>PA-EXPORT-FAILED</code></td><td><b>The package could not be saved.</b> Something went wrong while the package was being written (often a log file that changed or was moved meanwhile).</td><td>Try again. If it keeps failing, save a diagnostic report.</td></tr>
 <tr id="UNKNOWN"><td><code>UNKNOWN</code></td><td><b>Something unexpected went wrong.</b> A problem with no code of its own.</td><td>Save a diagnostic report and send it with a description of what you were doing.</td></tr>
 </table>
 <!-- ERROR CODES END -->

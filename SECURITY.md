@@ -1,6 +1,6 @@
 # Security: ContextWeir and PromptAssay
 
-<!-- ContextWeir 0.6.0.0 and PromptAssay 0.4.1.0, built 25 Nov 2026. Part of the Wellspring tools.
+<!-- ContextWeir 0.6.0.0 and PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
      Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
      Licence: CC BY 4.0 (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir -->
 
@@ -32,8 +32,17 @@ problem found was fixed, each with a test that replays it. No human security aud
   each as `.bak`; a change with any problem is refused whole), and deletes only its own old session
   folders. If you set the SillyTavern folder, it reads that folder's `package.json` for the version
   number and nothing else. PromptAssay only reads; it writes nothing but its `running.json` while it
-  runs, a `settings.json` with the defaults if there is none, and "Don't show this again" in that
-  file, from its own window only.
+  runs, a `settings.json` with the defaults if there is none (and an empty `imports` folder), and
+  "Don't show this again" in that file, from its own window only.
+- **Packages (PromptAssay 0.5).** A package of turns is saved by your browser as a download;
+  PromptAssay only streams it. It holds those turns' full prompts and replies, and the text of the
+  lorebook entries and card fields they used (that can be switched off), but no folder paths,
+  settings or keys. A package you receive is read only from the imports folder (there is no upload)
+  and treated as untrusted: its header and every turn are rebuilt in a fixed shape, clipped and
+  size-limited before use, odd lines are skipped, and the page shows all of it as plain text.
+  Received files are never changed or run.
+- **Run tags.** The run tag pattern is a setting you write; patterns that can freeze a search
+  (repeated groups, back-references) are refused, and only the start of each message is searched.
 - **The diagnostic report** holds versions, settings, counts, recent error codes and the tools' own
   console lines: never prompts, replies or lorebook text. Folder paths are shortened unless you ask
   for full paths. You see all of it before saving, and it is never sent anywhere.

@@ -1,10 +1,11 @@
-// PromptAssay 0.4.1.0, built 25 Nov 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
 // ============================================================================
 // PromptAssay  (a prototype: viewer, exact text of entries, live updates,
-//               Summarize labels, model and SillyTavern versions, About, help)
+//               Summarize labels, model and SillyTavern versions, About, help,
+//               run tags, and packages of turns to share)
 // ----------------------------------------------------------------------------
 // Reads the logs ContextWeir writes (and the older Wellspring logger's run
 // folders) and shows each request taken apart: every message as a labelled
@@ -23,16 +24,27 @@
 // recorded"; if the lorebook folder is set, the SillyTavern version installed
 // NOW is shown beside that, clearly marked as today's, not the log's.
 //
+// RUN TAGS AND PACKAGES (since 0.5.0.0): a card or script may write a run tag
+// ([[run:...]] by default; the pattern is the "runTagPattern" setting) so turns
+// from different chats can be told apart and filtered. A range of turns, from a
+// first turn to a last one and across sessions, can be saved as a package (one
+// .pa-package.jsonl file) to share; packages put in the imports folder open as
+// sessions marked "imported". Format and checks: lib/packages.js.
+//
 // SECURITY: listens on 127.0.0.1 only; checks Host and Origin; read-only (no
 // request can delete or name a file path; the one write, since 0.4.1, is the
 // thank-you note's "Don't show this again", which sets showThanks in its own
-// settings.json and nothing else, from its own window only); serves its page
-// with a strict Content-Security-Policy; Node built-ins only.
+// settings.json and nothing else, from its own window only). A package is
+// saved by the browser as a download (PromptAssay writes no file for it), and
+// received packages are read from the imports folder only, as untrusted input:
+// there is no upload. Serves its page with a strict Content-Security-Policy;
+// Node built-ins only.
 //
 // HOW THIS FILE IS LAID OUT (numbered sections, top to bottom):
 //   1. Settings              4. Knowing your content (lorebooks and cards)
 //   2. Finding sessions      5. Taking a request apart
-//   3. Reading records       6. The server (pages and /api/...)
+//   3. Reading records       6. Packages: saving a range of turns
+//                            7. The server (pages and /api/...)
 //
 // Run:  double-click "Start PromptAssay.bat" (Windows), "Start PromptAssay.command"
 //       (Mac) or "start-promptassay.sh" (Linux), or: node promptassay.js
@@ -46,14 +58,15 @@ const path = require('path');
 const crypto = require('crypto');
 
 const TOOL = 'PromptAssay';
-const VERSION = '0.4.1.0';
-const BUILT = '25 Nov 2026';   // the date this version's code last changed; shown beside the version
+const VERSION = '0.5.0.0';
+const BUILT = '9 Dec 2026';   // the date this version's code last changed; shown beside the version
 
 // Error codes and the diagnostic report (lib/diagnostics.js, lib/error_codes.js). The console is
 // tapped first, so the report's "recent console lines" start from the very first line.
 const { createDiagnostics, browserName, formatReport, problemLines } = require('./lib/diagnostics');
 const { CODES } = require('./lib/error_codes');
 const { splitTextPrompt, templateFromPreset, innerText } = require('./lib/text_prompt');
+const PKG = require('./lib/packages');
 const diag = createDiagnostics('PromptAssay', CODES);
 diag.tapConsole();
 
@@ -67,16 +80,18 @@ const ABOUT = {
   reads: [
     'ContextWeir log format 1 (with the frontend and model server versions ContextWeir 0.5 notes)',
     'the Wellspring test logger (v0.8.0.3) run folders',
+    'PromptAssay packages (format 1), from the imports folder',
   ],
   testedWith: ['SillyTavern 1.19.0 (chat completion)'],
   needs: 'Node.js 18 or newer; Edge, Chrome or Chromium for the app window (any browser works as a tab)',
-  writtenBy: [{ versions: '0.1 to 0.4.1.0', by: 'Claude Opus 5.5 (Anthropic)' }],
+  writtenBy: [{ versions: '0.1 to 0.5.0.0', by: 'Claude Opus 5.5 (Anthropic)' }],
   directedBy: 'Harahel-Whot',
   credit: 'Design and direction by Harahel-Whot; code, docs and testing written with Claude (Anthropic).',
   licence: 'MIT for the code, CC BY 4.0 for the help, docs and icons: free to use, change and share, '
     + 'as long as the credit is kept. See LICENSE.txt.',
   privacy: 'Reads only (the one thing it writes is its own settings.json, when you tick "Don\'t show this again" '
-    + 'in the thank-you note). Runs only on this computer; nothing is sent anywhere.',
+    + 'in the thank-you note; a package you save is a download your browser writes). Runs only on this computer; '
+    + 'nothing is sent anywhere.',
   // Where to send feedback (thank-you popup). Only these are shown; add a line here for a new place.
   links: {
     github: 'https://github.com/Harahel-Whot/contextweir',
@@ -106,6 +121,11 @@ const DEFAULTS = {
   instructDir: '',
   // The thank-you note when the window opens. "Don't show this again" sets it false.
   showThanks: true,
+  // Run tags: a pattern for the tag a card or script writes into its prompt, so turns from
+  // different chats can be told apart. The first (...) group is the tag. Empty: no run tags.
+  runTagPattern: PKG.DEFAULT_RUN_TAG_PATTERN,
+  // Packages of turns you receive (*.pa-package.jsonl) are read from this folder.
+  importDir: 'imports',
 };
 
 // The made-up demo that ships with the tools (dev/make_demo.js): its own logs, card and lorebook.
@@ -146,6 +166,14 @@ function loadSettings() {
   s.showDemo = s.showDemo !== false;
   s.showThanks = s.showThanks !== false;
   s.instructDir = fullPath(s.instructDir);
+  const run = PKG.compileRunPattern(s.runTagPattern);
+  if (run.problem) diag.note('PA-RUN-PATTERN', run.problem);
+  s.runTag = run.re;
+  s.runTagProblem = run.problem;
+  s.importDir = fullPath(typeof s.importDir === 'string' ? s.importDir : DEFAULTS.importDir);
+  if (s.importDir) {
+    try { fs.mkdirSync(s.importDir, { recursive: true }); } catch (_) { /* read-only folder: nothing to list */ }
+  }
   if (!s.instructDir && s.worldsDir) {
     const beside = path.join(path.dirname(s.worldsDir), 'instruct');
     try { if (fs.statSync(beside).isDirectory()) s.instructDir = beside; } catch (_) { /* none: built-in templates only */ }
@@ -190,6 +218,23 @@ function listSessions() {
   // Newest first, by the time stamp at the end of the folder name.
   out.sort((a, b) => b.name.slice(-24).localeCompare(a.name.slice(-24)));
 
+  // Packages received from someone else: listed after your own sessions, newest file first.
+  if (settings.importDir) {
+    let names = [];
+    try { names = fs.readdirSync(settings.importDir); } catch (_) { /* no imports folder */ }
+    const found = [];
+    for (const name of names.filter(n => PKG.PACKAGE_NAME_RE.test(n))) {
+      try {
+        const st = fs.statSync(path.join(settings.importDir, name));
+        if (!st.isFile()) continue;
+        if (st.size > PKG.LIMITS.fileBytes) { diag.note('PA-PACKAGE-BAD', `${name}: larger than 1 GB`); continue; }
+        found.push({ id: `import:${name}`, src: 'import', name, kind: 'package', imported: true, file: path.join(settings.importDir, name), mtime: st.mtimeMs });
+      } catch (_) { /* gone meanwhile */ }
+    }
+    found.sort((a, b) => b.mtime - a.mtime);
+    for (const f of found) { delete f.mtime; out.push(f); }
+  }
+
   // The made-up demo always goes last, so it never hides a real session.
   if (settings.showDemo) {
     let names = [];
@@ -221,6 +266,10 @@ function sessionSignature(s) {
   try {
     if (s.kind === 'contextweir') {
       const st = fs.statSync(path.join(s.dir, 'records.jsonl'));
+      return `${st.size}:${st.mtimeMs}`;
+    }
+    if (s.kind === 'package') {
+      const st = fs.statSync(s.file);
       return `${st.size}:${st.mtimeMs}`;
     }
     const st = fs.statSync(path.join(s.dir, 'turns'));
@@ -261,6 +310,7 @@ function summarise(n, rec, extraFlags, ctx = {}) {
     : lastUser ? (lastUser.inner ?? text(lastUser.content)).trim().slice(0, 160) : '';
   return {
     n,
+    run: settings.runTag ? PKG.findRunTag(settings.runTag, parts.mode === 'text' ? [req.prompt] : msgs.map(m => text(m.content))) : null,
     time: rec.time || null,
     seconds: rec.seconds ?? null,
     swipe: !!rec.swipe,
@@ -361,29 +411,65 @@ function oldFlags(list) {
   }));
 }
 
+// Every line of a JSON Lines file, with its byte range: calls each(text, start, end).
+function eachLine(buf, each) {
+  let start = 0;
+  for (let i = 0; i <= buf.length; i++) {
+    if (i < buf.length && buf[i] !== 0x0a) continue;   // 0x0a: end of line
+    if (i > start) each(buf.toString('utf8', start, i), start, i);
+    start = i + 1;
+  }
+}
+
+// The turn list of a received package. Its turns are numbered 1, 2, 3... in the package (two
+// sessions can both have a turn #5); each item keeps where it came from ("origin").
+// The header is checked by lib/packages.js; a turn line that is not a usable record is skipped.
+function indexPackage(s, ctx) {
+  const buf = fs.readFileSync(s.file);
+  const items = [];
+  let header = null;
+  let problem = null;
+  let skipped = 0;
+  eachLine(buf, (line, start, end) => {
+    if (problem) return;
+    if (!header) {
+      try { header = PKG.readHeader(line); } catch (e) { problem = e.message; }
+      return;
+    }
+    const t = PKG.readTurnLine(line, header.sessions.length);
+    if (!t) { skipped++; return; }
+    const seq = items.length + 1;
+    const from = header.sessions[t.s];
+    items.push({ ...summarise(seq, t.rec, undefined, ctx), origin: { session: from.name, n: t.n }, s: t.s, at: [start, end] });
+  });
+  if (!header && !problem) problem = 'the file is empty';
+  if (problem) diag.note('PA-PACKAGE-BAD', `${s.name}: ${problem}`);
+  if (skipped) diag.note('PA-PACKAGE-BAD', `${s.name}: ${skipped} unreadable turn line(s) skipped`);
+  return { items, header, problem, skipped };
+}
+
 // The turn list for a session (cached until its files change).
 function indexSession(s) {
   const signature = sessionSignature(s);
   const cached = indexCache.get(s.id);
   if (cached && cached.signature === signature) return cached.items;
 
-  const items = [];
+  let items = [];
+  let pkg = null;
   const ctx = { templates: loadTemplates(s.demo ? '' : settings.instructDir), preferred: null, misses: 0 };
-  if (s.kind === 'contextweir') {
+  if (s.kind === 'package') {
+    pkg = indexPackage(s, ctx);
+    items = pkg.items;
+  } else if (s.kind === 'contextweir') {
     // One JSON record per line. Each item remembers its byte range ("at"), so
     // the full record can be read later without reading the whole file.
     const buf = fs.readFileSync(path.join(s.dir, 'records.jsonl'));
-    let start = 0;
-    for (let i = 0; i <= buf.length; i++) {
-      if (i < buf.length && buf[i] !== 0x0a) continue;   // 0x0a: end of line
-      if (i > start) {
-        try {
-          const rec = JSON.parse(buf.toString('utf8', start, i));
-          items.push({ ...summarise(rec.n, rec, undefined, ctx), at: [start, i] });
-        } catch (_) { /* a half-written last line: skip */ }
-      }
-      start = i + 1;
-    }
+    eachLine(buf, (line, start, end) => {
+      try {
+        const rec = JSON.parse(line);
+        items.push({ ...summarise(rec.n, rec, undefined, ctx), at: [start, end] });
+      } catch (_) { /* a half-written last line: skip */ }
+    });
   } else {
     // Old logger: one file per turn, plus a report with times and flags.
     const report = new Map();
@@ -402,8 +488,27 @@ function indexSession(s) {
       items.push({ ...summarise(n, { ...rec, seconds: r ? r.seconds : null }, oldFlags(r && r.flags), ctx), file });
     }
   }
-  indexCache.set(s.id, { signature, items, preferred: ctx.preferred, misses: ctx.misses });
+  indexCache.set(s.id, { signature, items, preferred: ctx.preferred, misses: ctx.misses, pkg });
   return items;
+}
+
+// A package's pieces as a library for labelling (built once per package file).
+function packageLibrary(s, cached) {
+  if (!cached || !cached.pkg || !cached.pkg.header) return [];
+  if (!cached.library) {
+    const items = [];
+    for (const p of cached.pkg.header.pieces) addProbe(items, p.label, p.kind, p.content);
+    cached.library = items;
+  }
+  return cached.library;
+}
+
+// What indexSession learnt about a package (its checked header), or null.
+function packageInfo(s) {
+  if (s.kind !== 'package') return null;
+  indexSession(s);
+  const cached = indexCache.get(s.id);
+  return cached ? cached.pkg : null;
 }
 
 // The session's summary.json (ContextWeir 0.5+ writes the versions there).
@@ -428,7 +533,11 @@ function cleanVersion(v) {
 // The versions a session was recorded with, and the models its requests asked
 // for, with where they changed.
 function sessionVersions(s, items) {
-  const sum = readSummary(s);
+  const pkg = packageInfo(s);
+  // A package: the versions of the first session its turns came from (each session's are listed
+  // in the package line of the page); a session without versions shows "not recorded".
+  const fromPkg = pkg && pkg.header && pkg.header.sessions.length ? pkg.header.sessions[0].summary : null;
+  const sum = pkg ? (fromPkg ? { ...fromPkg, ...(fromPkg.hasFrontend ? {} : { frontend: undefined }) } : null) : readSummary(s);
   const ms = sum && sum.modelServer;
 
   const models = [];   // [{ model, from, to, count }] in order, one entry per stretch
@@ -443,7 +552,7 @@ function sessionVersions(s, items) {
   }
 
   return {
-    recorded: !!(sum && ('frontend' in sum)),
+    recorded: !!(sum && (pkg ? sum.hasFrontend : ('frontend' in sum))),
     tool: sum ? { name: clip(sum.tool), version: clip(sum.toolVersion, 30) } : null,
     frontend: sum ? cleanVersion(sum.frontend) : null,
     modelServer: ms && typeof ms === 'object' ? {
@@ -453,8 +562,9 @@ function sessionVersions(s, items) {
     } : null,
     models,
     modelChanges: models.slice(1).map(m => m.from),
-    sillyTavernNow: s.demo ? null : sillyTavernNow(),
+    sillyTavernNow: (s.demo || pkg) ? null : sillyTavernNow(),
     demo: !!s.demo,
+    imported: !!pkg,
   };
 }
 
@@ -474,6 +584,19 @@ function sillyTavernNow() {
 
 // The full record for one item of the turn list.
 function readRecord(s, item) {
+  if (s.kind === 'package') {
+    const fd = fs.openSync(s.file, 'r');
+    try {
+      const [from, to] = item.at;
+      const buf = Buffer.alloc(to - from);
+      fs.readSync(fd, buf, 0, to - from, from);
+      const t = PKG.readTurnLine(buf.toString('utf8'), Number.MAX_SAFE_INTEGER);
+      if (!t) throw new Error('turn line no longer readable');
+      return { ...t.rec, n: item.n };
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
   if (s.kind === 'contextweir') {
     const fd = fs.openSync(path.join(s.dir, 'records.jsonl'), 'r');
     try {
@@ -789,7 +912,7 @@ function stBlocksIn(t, already) {
 // preferred: the instruct template this session's text requests were found to use (if any).
 function decode(rec, prevRec, folders = settings, preferred = null, misses = 0) {
   const req = rec.request;
-  const lib = loadLibrary(folders);
+  const lib = folders.library || loadLibrary(folders);   // a package brings its own pieces
   const ctx = { templates: loadTemplates(folders.instructDir || ''), preferred, misses };
 
   // Text completion: locate the known pieces in the whole prompt first, so a template marker
@@ -893,7 +1016,156 @@ function decode(rec, prevRec, folders = settings, preferred = null, misses = 0) 
 
 
 // ----------------------------------------------------------------------------
-// 6. The server
+// 6. Packages: saving a range of turns to share
+// ----------------------------------------------------------------------------
+// A range runs from a first turn (a session and a turn number) to a last turn,
+// across every session between them in time; it can be narrowed to one run
+// tag. The browser saves the package as a download: PromptAssay streams it
+// and writes no file itself. Format: lib/packages.js.
+
+// The sessions a range can use: your own (not received packages), oldest first. The demo is
+// a range of its own (it is made up, so it never mixes with real sessions).
+function rangeSessions(demo) {
+  return listSessions().filter(x => x.kind !== 'package' && !!x.demo === !!demo)
+    .sort((a, b) => a.name.slice(-24).localeCompare(b.name.slice(-24)));   // by the stamp at the end of the name
+}
+
+// Work out a range from the page's choices. Returns { parts: [{ s, items }], count, bytes,
+// runs, from, to } or { problem } in plain words.
+function exportPlan(q) {
+  const fromS = findSession(q.from);
+  const toS = findSession(q.to || q.from);
+  if (!fromS || !toS) return { problem: 'pick the first and last turn from your own sessions' };
+  if (fromS.kind === 'package' || toS.kind === 'package') return { problem: 'a received package cannot be packaged again' };
+  if (!!fromS.demo !== !!toS.demo) return { problem: 'the made-up demo cannot be mixed with real sessions' };
+  const list = rangeSessions(fromS.demo);
+  let a = list.findIndex(x => x.id === fromS.id);
+  let b = list.findIndex(x => x.id === toS.id);
+  let fromN = Number.isInteger(q.fromN) ? q.fromN : -Infinity;
+  let toN = Number.isInteger(q.toN) ? q.toN : Infinity;
+  // Picked the other way round (last before first): swap, so the range still means what was meant.
+  if (a > b || (a === b && fromN > toN)) { [a, b] = [b, a]; [fromN, toN] = [toN, fromN]; }
+  const run = q.run ? PKG.cleanTag(q.run) : null;
+
+  const parts = [];
+  const runs = Object.create(null);
+  let count = 0;
+  let bytes = 0;
+  for (let k = a; k <= b; k++) {
+    const sess = list[k];
+    const items = indexSession(sess).filter(i => (k !== a || i.n >= fromN) && (k !== b || i.n <= toN));
+    for (const i of items) if (i.run) runs[i.run] = (runs[i.run] || 0) + 1;
+    const chosen = run ? items.filter(i => i.run === run) : items;
+    if (!chosen.length) continue;
+    parts.push({ s: sess, items: chosen });
+    count += chosen.length;
+    for (const i of chosen) bytes += i.at ? i.at[1] - i.at[0] : 4096;
+  }
+  if (!count) return { problem: run ? `no turns with run tag ${run} in that range` : 'no turns in that range' };
+  const first = parts[0];
+  const last = parts[parts.length - 1];
+  return {
+    parts, count, bytes, run, runs,
+    from: { session: first.s.name, n: first.items[0].n },
+    to: { session: last.s.name, n: last.items[last.items.length - 1].n },
+  };
+}
+
+// The page's choices from the address: ?from=<id>&fromN=&to=<id>&toN=&run=&labels=0|1
+function exportQuery(url) {
+  const num = k => {
+    const v = url.searchParams.get(k);
+    return v !== null && /^\d{1,9}$/.test(v) ? Number(v) : null;
+  };
+  return {
+    from: String(url.searchParams.get('from') || '').slice(0, 200),
+    to: String(url.searchParams.get('to') || '').slice(0, 200),
+    fromN: num('fromN'),
+    toN: num('toN'),
+    run: String(url.searchParams.get('run') || '').slice(0, 80),
+    labels: url.searchParams.get('labels') !== '0',
+  };
+}
+
+// A session's versions for the package header: names and versions only (summary.json may also
+// hold where a version was read from, which can be a folder path on the sender's computer).
+function versionsForPackage(sess) {
+  const sum = readSummary(sess);
+  if (!sum) return null;
+  const pick = v => (v && typeof v === 'object' ? { name: clip(v.name), version: clip(v.version, 30) } : null);
+  const ms = sum.modelServer && typeof sum.modelServer === 'object' ? sum.modelServer : null;
+  return {
+    tool: clip(sum.tool), toolVersion: clip(sum.toolVersion, 30),
+    ...('frontend' in sum ? { frontend: pick(sum.frontend) } : {}),
+    modelServer: ms ? { server: pick(ms.server), reachable: !!ms.reachable, models: Array.isArray(ms.models) ? ms.models.slice(0, 5).map(m => clip(m, 120)) : [] } : null,
+  };
+}
+
+// The lorebook entries and card fields these turns contain, with their full text, so the reader
+// sees the same labels without the sender's files. Every distinct message is read once (chat
+// history repeats from turn to turn), joined with a separator no piece can contain.
+function piecesFor(plan, folders) {
+  const lib = loadLibrary(folders);
+  if (!lib.length) return [];
+  const seen = new Set();
+  const texts = [];
+  for (const { s: sess, items } of plan.parts) {
+    for (const item of items) {
+      let rec;
+      try { rec = readRecord(sess, item); } catch (_) { continue; }
+      const req = rec.request || {};
+      const list = typeof req.prompt === 'string' ? [req.prompt] : Array.isArray(req.messages) ? req.messages.map(m => text(m && m.content)) : [];
+      for (const t of list) {
+        const h = hash(t);
+        if (seen.has(h)) continue;
+        seen.add(h);
+        texts.push(t.replace(/\r\n?/g, '\n'));
+      }
+    }
+  }
+  const all = texts.join('\u0000');
+  return lib.filter(item => matches(item, all)).map(item => ({ label: item.label, kind: item.kind, content: item.full }));
+}
+
+// Stream the package: the header line, then one line per turn. Waits whenever the browser is
+// slower than the disk, so a large range never sits in memory.
+async function sendPackage(res, plan, labels, demo) {
+  const sessions = [];
+  const index = new Map();
+  for (const { s: sess, items } of plan.parts) {
+    index.set(sess.id, sessions.length);
+    sessions.push({ name: sess.name, kind: sess.kind, count: items.length, summary: versionsForPackage(sess) });
+  }
+  const header = PKG.makeHeader({
+    tool: TOOL, version: VERSION, made: new Date().toISOString(),
+    from: plan.from, to: plan.to, run: plan.run, count: plan.count, sessions,
+    pieces: labels ? piecesFor(plan, demo ? DEMO : settings) : [],
+  });
+  const name = PKG.packageFileName(plan.from, plan.to, plan.run);
+  res.writeHead(200, {
+    'Content-Type': 'application/x-ndjson; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${name}"`,
+    ...SECURITY_HEADERS,
+  });
+  const write = line => (res.write(line + '\n') ? null : new Promise(r => res.once('drain', r)));
+  await write(JSON.stringify(header));
+  for (const { s: sess, items } of plan.parts) {
+    const s = index.get(sess.id);
+    for (const item of items) {
+      if (res.destroyed) return;   // the person cancelled the download
+      let rec;
+      try { rec = readRecord(sess, item); } catch (_) { continue; }   // a line that went bad meanwhile
+      const wait = write(JSON.stringify({ s, n: item.n, rec }));
+      if (wait) await wait;
+    }
+  }
+  res.end();
+  console.log(`  package saved: ${plan.count} turn(s) from ${sessions.length} session(s)${plan.run ? ', run ' + plan.run : ''}`);
+}
+
+
+// ----------------------------------------------------------------------------
+// 7. The server
 // ----------------------------------------------------------------------------
 // What the window can ask for (everything is read-only):
 //   GET  /, /app.js, /app.css, /icon.png, /help    the page itself
@@ -901,6 +1173,8 @@ function decode(rec, prevRec, folders = settings, preferred = null, misses = 0) 
 //   GET  /api/sessions                    the session list
 //   GET  /api/session?id=<id>             one session's turn list, numbers, versions
 //   GET  /api/record?id=<id>&n=<number>   one request, taken apart
+//   GET  /api/export-plan?from=&fromN=&to=&toN=&run=   what a package of that range would hold
+//   GET  /api/export?...same...&labels=0|1             the package itself, as a download
 
 const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]'];
 
@@ -974,8 +1248,10 @@ function diagnosticReport(full, userAgent) {
     ['Sessions found', {
       'ContextWeir sessions': sessions.filter(x => x.kind === 'contextweir').length,
       'Old logger runs': sessions.filter(x => x.kind === 'old-logger').length,
+      'Received packages (importDir)': `${sessions.filter(x => x.kind === 'package').length}${settings.importDir ? '' : ' (no imports folder)'}`,
       Newest: sessions.length ? sessions[0].name : '(none)',
     }],
+    ['Run tags', { Pattern: settings.runTag ? 'on' : (settings.runTagProblem ? `REFUSED: ${settings.runTagProblem}` : 'off (runTagPattern is empty)') }],
     ['Labelling', {
       'Lorebook folder (worldsDir)': settings.worldsDir ? `${settings.worldsDir}: ${fileCount(settings.worldsDir, '.json')}` : '(not set)',
       'Character folder (charactersDir)': settings.charactersDir ? `${settings.charactersDir}: ${fileCount(settings.charactersDir, '.png')}` : '(not set)',
@@ -994,15 +1270,31 @@ function diagnosticReport(full, userAgent) {
 
 // GET /api/session: the turn list (without file positions), numbers and versions.
 function sessionView(s) {
-  const items = indexSession(s).map(({ at, file, ...item }) => item);
+  const items = indexSession(s).map(({ at, file, s: _from, ...item }) => item);
   const flagged = items.filter(i => i.flags.length).length;
   const byRule = Object.create(null);   // no inherited names (a rule called "constructor" counts like any other)
   for (const item of items) for (const f of item.flags) byRule[f.name] = (byRule[f.name] || 0) + 1;
+  const runs = Object.create(null);   // run tag -> how many turns carry it
+  for (const item of items) if (item.run) runs[item.run] = (runs[item.run] || 0) + 1;
   const timed = items.filter(i => typeof i.seconds === 'number');
   const average = (list, pick) => list.reduce((sum, i) => sum + pick(i), 0) / list.length;
+  const pkg = packageInfo(s);
   return {
     id: s.id, name: s.name, kind: s.kind, items,
     versions: sessionVersions(s, items),
+    runTags: { on: !!settings.runTag, problem: settings.runTagProblem || null, runs },
+    // A received package: who made it, the range it holds and the sessions its turns came from.
+    package: pkg ? {
+      problem: pkg.problem, skipped: pkg.skipped,
+      made: pkg.header ? pkg.header.made : null,
+      range: pkg.header ? pkg.header.range : null,
+      pieces: pkg.header ? pkg.header.pieces.length : 0,
+      sessions: pkg.header ? pkg.header.sessions.map(x => ({
+        name: x.name, count: x.count,
+        frontend: x.summary && x.summary.frontend, server: x.summary && x.summary.modelServer && x.summary.modelServer.server,
+        tool: x.summary ? { name: x.summary.tool, version: x.summary.toolVersion } : null,
+      })) : [],
+    } : null,
     stats: {
       requests: items.length,
       flagged,
@@ -1071,7 +1363,8 @@ function handleRequest(req, res) {
       if (!sessions.some(x => !x.demo)) diag.note('PA-NO-SESSIONS', settings.logDirs.join('; '));
       return send(res, 200, {
         tool: TOOL, version: VERSION, built: BUILT,
-        sessions: sessions.map(({ dir, ...s }) => s),   // never the folder path
+        sessions: sessions.map(({ dir, file, ...s }) => s),   // never a folder or file path
+        runTags: { on: !!settings.runTag, problem: settings.runTagProblem || null },
         labelling: { worlds: !!settings.worldsDir, characters: !!settings.charactersDir, items: loadLibrary().length },
       });
     }
@@ -1091,9 +1384,42 @@ function handleRequest(req, res) {
       if (k < 0) return sendProblem(res, 404, 'PA-RECORD-UNREADABLE', 'no such request', `#${n}`);
       const rec = readRecord(s, items[k]);
       rec.n = n;
-      const prev = k > 0 ? readRecord(s, items[k - 1]) : null;
       const cached = indexCache.get(s.id);
-      return send(res, 200, decode(rec, prev, s.demo ? DEMO : settings, cached ? cached.preferred : null, cached ? cached.misses : 0));
+      if (s.kind === 'package') {
+        // Compared only with the turn before it from the same session; labelled with the pieces
+        // the package brought (and your own instruct presets for text completion).
+        const prev = k > 0 && items[k - 1].s === items[k].s ? readRecord(s, items[k - 1]) : null;
+        const view = decode(rec, prev, { library: packageLibrary(s, cached), instructDir: settings.instructDir }, cached ? cached.preferred : null, cached ? cached.misses : 0);
+        view.origin = items[k].origin;
+        view.run = items[k].run;
+        return send(res, 200, view);
+      }
+      const prev = k > 0 ? readRecord(s, items[k - 1]) : null;
+      const view = decode(rec, prev, s.demo ? DEMO : settings, cached ? cached.preferred : null, cached ? cached.misses : 0);
+      view.run = items[k].run;
+      return send(res, 200, view);
+    }
+
+    if (url.pathname === '/api/export-plan') {
+      const plan = exportPlan(exportQuery(url));
+      if (plan.problem) return send(res, 200, { problem: plan.problem });
+      return send(res, 200, {
+        count: plan.count, bytes: plan.bytes, from: plan.from, to: plan.to, run: plan.run, runs: plan.runs,
+        sessions: plan.parts.map(p => ({ name: p.s.name, count: p.items.length })),
+      });
+    }
+
+    if (url.pathname === '/api/export') {
+      const q = exportQuery(url);
+      const plan = exportPlan(q);
+      if (plan.problem) return sendProblem(res, 400, 'PA-EXPORT-RANGE', plan.problem);
+      const demo = !!plan.parts[0].s.demo;
+      sendPackage(res, plan, q.labels, demo).catch(e => {
+        diag.note('PA-EXPORT-FAILED', e.name);
+        if (!res.headersSent) send(res, 500, { error: `could not save the package (${e.name})`, code: 'PA-EXPORT-FAILED' });
+        else res.destroy();
+      });
+      return;
     }
   } catch (e) {
     if (e instanceof TypeError && /Invalid URL/.test(e.message)) return send(res, 400, { error: 'not a usable address' });

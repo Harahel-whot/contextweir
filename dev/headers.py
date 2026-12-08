@@ -4,10 +4,13 @@
 #   VERSION and BUILT in contextweir.js and promptassay.js, the "versions 0.1 to x" credit in
 #   each ABOUT, the "Version x (prototype), built y" line in each help.html (the README's versions are in its header line).
 # Usage: edit BUILT and VER below, then   python3 headers.py <tools folder>   (safe to run again).
+# Each tool has its own build date (since PromptAssay 0.5.0.0), so a release of one never re-dates the other;
+# files shared by both (README, SECURITY, dev\) carry the newer date.
 import json, os, re, sys
 ROOT = sys.argv[1]
-BUILT = '25 Nov 2026'
-VER = {'contextweir': '0.6.0.0', 'promptassay': '0.4.1.0'}
+BUILT = {'contextweir': '25 Nov 2026', 'promptassay': '9 Dec 2026'}
+NEWEST = '9 Dec 2026'   # the later of the two, for files shared by both
+VER = {'contextweir': '0.6.0.0', 'promptassay': '0.5.0.0'}
 NAME = {'contextweir': 'ContextWeir', 'promptassay': 'PromptAssay'}
 DIRECTOR = 'Harahel-Whot'
 MODEL = 'Claude Opus 5.5 (Anthropic)'
@@ -17,9 +20,9 @@ MARK = 'Wellspring tools'      # every header contains this; used to find and re
 def lines_for(rel):
     top = rel.split('/')[0]
     if top in VER:
-        first = f'{NAME[top]} {VER[top]}, built {BUILT}. Part of the {MARK}.'
+        first = f'{NAME[top]} {VER[top]}, built {BUILT[top]}. Part of the {MARK}.'
     else:
-        first = f'ContextWeir {VER["contextweir"]} and PromptAssay {VER["promptassay"]}, built {BUILT}. Part of the {MARK}.'
+        first = f'ContextWeir {VER["contextweir"]} and PromptAssay {VER["promptassay"]}, built {NEWEST}. Part of the {MARK}.'
     doc = rel.endswith(('.html', '.svg', '.txt', '.css', '.md')) and not rel.endswith('ui.css') and not rel.endswith('app.css')
     lic = 'Licence: CC BY 4.0 (see LICENSE.txt).' if rel.endswith(('help.html', '.svg', '.md')) else 'Licence: MIT (see LICENSE.txt).'
     return [first, f'Directed by {DIRECTOR}. Written by {MODEL}.', f'{lic} {SOURCE}']
@@ -88,9 +91,9 @@ def sub_file(rel, pattern, repl):
     if s1 != s0: open(p, 'w', newline='').write(s1)
 for tool, script in (('contextweir', 'contextweir/contextweir.js'), ('promptassay', 'promptassay/promptassay.js')):
     sub_file(script, r"const VERSION = '[^']*';", f"const VERSION = '{VER[tool]}';")
-    sub_file(script, r"const BUILT = '[^']*';", f"const BUILT = '{BUILT}';")
+    sub_file(script, r"const BUILT = '[^']*';", f"const BUILT = '{BUILT[tool]}';")
     sub_file(script, r"versions: '0\.1 to [^']*'", f"versions: '0.1 to {VER[tool]}'")
-    sub_file(f'{tool}/help.html', r'Version [0-9.]+ \(prototype\), built [0-9]+ [A-Z][a-z]+ [0-9]{4}', f'Version {VER[tool]} (prototype), built {BUILT}')
+    sub_file(f'{tool}/help.html', r'Version [0-9.]+ \(prototype\), built [0-9]+ [A-Z][a-z]+ [0-9]{4}', f'Version {VER[tool]} (prototype), built {BUILT[tool]}')
 # The JSON Schemas are made by ContextWeir itself from its own lists, so they carry its version.
 import subprocess
 for kind in ('settings', 'rules', 'setup'):

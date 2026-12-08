@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- PromptAssay 0.4.1.0, built 25 Nov 2026. Part of the Wellspring tools.
+<!-- PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
      Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
      Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir -->
 <html lang="en">
@@ -22,7 +22,8 @@
     <label class="muted"><input type="checkbox" id="onlyFlagged"> flagged only</label>
     <select id="kindFilter" aria-label="Filter by kind of request"><option value="">all requests</option><option value="story">story turns</option><option value="summary">Summarize</option><option value="script">script requests</option></select>
     <select id="ruleFilter" aria-label="Filter by rule"><option value="">all rules</option></select>
-    <span class="btns"><button id="keysBtn" type="button" title="Keyboard shortcuts (?)">Keys</button> <button id="helpBtn" type="button">Help</button> <button id="diagBtn" type="button" title="Save a diagnostic report to attach to a help request (no prompts or replies)">Report</button> <button id="aboutBtn" type="button">About</button></span>
+    <select id="runFilter" aria-label="Filter by run tag" title="Turns from one chat or run, by the run tag its prompt carries" hidden><option value="">all runs</option></select>
+    <span class="btns"><button id="exportBtn" type="button" title="Save a range of turns as one file to share (P)">Package</button> <button id="keysBtn" type="button" title="Keyboard shortcuts (?)">Keys</button> <button id="helpBtn" type="button">Help</button> <button id="diagBtn" type="button" title="Save a diagnostic report to attach to a help request (no prompts or replies)">Report</button> <button id="aboutBtn" type="button">About</button></span>
   </header>
 
   <div id="versions" class="versions" aria-label="Versions this session was recorded with"></div>
@@ -65,6 +66,39 @@
       <button type="button" id="diagCopy">Copy</button>
       <a id="diagSave" class="button primary" download="promptassay-diagnostic.txt" href="#">Save to a file</a>
       <button type="button" id="diagClose">Close</button>
+    </div>
+  </dialog>
+
+  <!-- Package: a range of turns saved as one file to share -->
+  <dialog id="exportDialog" class="wide">
+    <h3>Package turns to share</h3>
+    <p class="muted small">Saves every turn from a first turn to a last one, across sessions, as one file
+      (.pa-package.jsonl). <strong>It holds the full prompts and replies of those turns.</strong> Whoever gets it
+      puts it in PromptAssay's <em>imports</em> folder, where it opens as a session marked "imported".</p>
+    <div class="exrow">
+      <span class="exlabel">First turn</span>
+      <select id="exFromS" aria-label="Session of the first turn"></select>
+      <label class="inline">#<input id="exFromN" type="number" min="1" step="1" aria-label="Number of the first turn"></label>
+      <button type="button" id="exFromHere" title="The request on show now">the request on show</button>
+      <button type="button" id="exFromStart" title="The first turn of that session">its first</button>
+    </div>
+    <div class="exrow">
+      <span class="exlabel">Last turn</span>
+      <select id="exToS" aria-label="Session of the last turn"></select>
+      <label class="inline">#<input id="exToN" type="number" min="1" step="1" aria-label="Number of the last turn"></label>
+      <button type="button" id="exToHere" title="The request on show now">the request on show</button>
+      <button type="button" id="exToEnd" title="The last turn of that session">its last</button>
+    </div>
+    <div class="exrow">
+      <span class="exlabel">Run</span>
+      <select id="exRun" aria-label="Only the turns with this run tag"><option value="">every run</option></select>
+    </div>
+    <label class="inline"><input type="checkbox" id="exLabels" checked> Include the lorebook entries and card fields
+      these turns used, so the reader sees the same labels without your files</label>
+    <p id="exPlan" class="explan" aria-live="polite"></p>
+    <div class="buttons">
+      <a id="exSave" class="button primary" href="#" download>Save the package</a>
+      <button type="button" id="exClose">Close</button>
     </div>
   </dialog>
 

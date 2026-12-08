@@ -1,4 +1,4 @@
-// PromptAssay 0.4.1.0, built 25 Nov 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
@@ -14,6 +14,7 @@
 //                              entered or left, the prompt in order, reply
 //   6. One piece               a lorebook entry or card field, exactly as sent
 //   7. About, Help and the diagnostic report
+//   7b. Package: a range of turns saved to share
 //   8. Filters, keyboard shortcuts, window size on opening, start-up
 //
 // Log text is untrusted (it is whatever the model and the prompt contained),
@@ -128,17 +129,26 @@ async function loadSessions() {
   await loadSession(select.value, Number(query.get('n')) || null);
 }
 
+let sessionList = [];   // the last session list from PromptAssay (the Package window uses it)
+
+// How a session reads in a list: its start in local time, or what it is.
+function sessionText(s) {
+  if (s.demo) return `demo (made up): The Lantern Coast${s.name.endsWith('02T10-00-00-000Z') ? ' (text completion)' : ''}`;
+  if (s.kind === 'package') return `imported: ${s.name.replace(/\.pa-package\.jsonl$/, '')}`;
+  // Folder names hold UTC time (2026-11-22T09-03-29-495Z); show it in local time.
+  const iso = s.name.replace(/^(session|run)_/, '').replace(/T(\d\d)-(\d\d)-(\d\d)-(\d\d\d)Z$/, 'T$1:$2:$3.$4Z');
+  const when = new Date(iso).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `${when}  ${s.kind === 'old-logger' ? '(old logger)' : ''}`;
+}
+
 function fillSessionList(answer) {
   knownSessions = new Set(answer.sessions.map(s => s.id));
+  sessionList = answer.sessions;
   const select = $('#session');
+  const keep = select.value;
   select.textContent = '';
-  for (const s of answer.sessions) {
-    // Folder names hold UTC time (2026-11-22T09-03-29-495Z); show it in local time.
-    const iso = s.name.replace(/^(session|run)_/, '').replace(/T(\d\d)-(\d\d)-(\d\d)-(\d\d\d)Z$/, 'T$1:$2:$3.$4Z');
-    const when = new Date(iso).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-    const text = s.demo ? 'demo (made up): The Lantern Coast' : `${when}  ${s.kind === 'old-logger' ? '(old logger)' : ''}`;
-    select.append(el('option', { value: s.id, text }));
-  }
+  for (const s of answer.sessions) select.append(el('option', { value: s.id, text: sessionText(s) }));
+  if (keep && answer.sessions.some(s => s.id === keep)) select.value = keep;
 }
 
 // Open a session; show request wantN, or else the newest visible one.
@@ -167,6 +177,16 @@ function showStats() {
     ruleFilter.append(el('option', { value: name, text: `${name} (${count})` }));
   }
   ruleFilter.value = keep in st.byRule ? keep : '';
+
+  // Run tags: the filter shows only when this session's prompts carry any.
+  const runs = (session.runTags && session.runTags.runs) || {};
+  const runFilter = $('#runFilter');
+  const keepRun = runFilter.value;
+  runFilter.textContent = '';
+  runFilter.append(el('option', { value: '', text: 'all runs' }));
+  for (const [tag, count] of Object.entries(runs).sort()) runFilter.append(el('option', { value: tag, text: `run ${tag} (${count})` }));
+  runFilter.hidden = !Object.keys(runs).length;
+  runFilter.value = keepRun in runs ? keepRun : '';
   showVersions();
 }
 
@@ -212,7 +232,26 @@ function showVersions() {
     box.append(part('Model asked for:', el('span', { class: 'mchange-text', text: `changed ${changes} time${changes > 1 ? 's' : ''}: ${stretches}` })));
   }
   if (v.demo) box.append(part('Demo:', 'a made-up session that ships with the tools; nothing in it comes from a real chat'));
+  else if (session.package) box.append(packageLine(session.package));
   else if (v.tool) box.append(part('Recorded by:', `${v.tool.name} ${v.tool.version}`));
+  if (session.runTags && session.runTags.problem) box.append(part('Run tags:', `off: ${session.runTags.problem} (PA-RUN-PATTERN)`));
+}
+
+// A received package: who made it, and the sessions its turns came from with their versions.
+// The versions shown above are those of its first session.
+function packageLine(p) {
+  const box = el('span', { class: 'v imported' }, el('span', { class: 'muted', text: 'Imported package: ' }));
+  if (p.problem) { box.append(`could not be read: ${p.problem} (PA-PACKAGE-BAD)`); return box; }
+  const made = p.made && p.made.time ? new Date(p.made.time).toLocaleString() : '?';
+  const from = (p.sessions || []).map(x => {
+    const fe = x.frontend ? ` · ${x.frontend.name} ${x.frontend.version}` : '';
+    const sv = x.server ? ` · ${x.server.name} ${x.server.version}` : '';
+    return `${x.name} (${x.count} turns${fe}${sv})`;
+  }).join('; ');
+  box.append(`made ${made} with ${p.made ? p.made.tool + ' ' + p.made.version : '?'}`
+    + `${p.range && p.range.run ? ` · run ${p.range.run}` : ''} · ${p.pieces} labelling pieces · from ${from}`
+    + (p.skipped ? ` · ${p.skipped} unreadable turn(s) skipped` : ''));
+  return box;
 }
 
 
@@ -277,10 +316,12 @@ function visibleItems() {
   const flaggedOnly = $('#onlyFlagged').checked;
   const rule = $('#ruleFilter').value;
   const kind = $('#kindFilter').value;
+  const run = $('#runFilter').value;
   return session.items.filter(item =>
     (!flaggedOnly || item.flags.length)
     && (!rule || item.flags.some(f => f.name === rule))
-    && (!kind || item.kind === kind));
+    && (!kind || item.kind === kind)
+    && (!run || item.run === run));
 }
 
 const KIND_NOTE = { summary: ' (Summarize)', script: ' (script request)' };
@@ -430,7 +471,9 @@ function drawRequestHead(box, d) {
     d.model
       ? el('span', { class: d.modelBefore ? 'mchange-text' : '' }, 'model ', el('b', { text: d.model }), d.modelBefore ? ` (changed from ${d.modelBefore})` : '')
       : null,
-    el('span', { text: d.libraryLoaded ? `labelled against ${d.libraryLoaded} lorebook/card pieces` : 'labelling off (set worldsDir / charactersDir)' }),
+    d.run ? el('span', {}, 'run ', el('b', { text: d.run })) : null,
+    d.origin ? el('span', { title: 'Where this turn came from in the sender\'s logs' }, 'from ', el('b', { text: `${d.origin.session} #${d.origin.n}` })) : null,
+    el('span', { text: d.libraryLoaded ? `labelled against ${d.libraryLoaded} lorebook/card pieces${session.package ? ' (from the package)' : ''}` : (session.package ? 'no labelling pieces in this package' : 'labelling off (set worldsDir / charactersDir)') }),
   ));
   if (d.textSplit) box.append(textSplitLine(d));
 }
@@ -707,6 +750,116 @@ $('#diagCopy').addEventListener('click', async () => {
 
 
 // ----------------------------------------------------------------------------
+// 7b. Package: a range of turns saved to share
+// ----------------------------------------------------------------------------
+// Pick a first turn and a last turn (each a session and a turn number); every
+// turn between them, across sessions, goes into one file. PromptAssay works out
+// what the range holds as you pick ("plan"), and the browser saves the file
+// itself (a download). Received packages are never uploaded here: they are put
+// in the imports folder and show up in the session list.
+
+const exportSessions = () => sessionList.filter(s => s.kind !== 'package');
+let planTimer = null;
+let planAsked = 0;
+
+function exportQuery() {
+  const q = new URLSearchParams({ from: $('#exFromS').value, to: $('#exToS').value });
+  if ($('#exFromN').value) q.set('fromN', String(Math.max(1, Math.floor(Number($('#exFromN').value)))));
+  if ($('#exToN').value) q.set('toN', String(Math.max(1, Math.floor(Number($('#exToN').value)))));
+  if ($('#exRun').value) q.set('run', $('#exRun').value);
+  if (!$('#exLabels').checked) q.set('labels', '0');
+  return q;
+}
+
+// Ask what the range holds (a moment after the last change), and say it in the window.
+function replan() {
+  clearTimeout(planTimer);
+  planTimer = setTimeout(async () => {
+    const asked = ++planAsked;
+    const q = exportQuery();
+    let plan;
+    try { plan = await api('/api/export-plan?' + q.toString()); } catch (e) { plan = { problem: e.message }; }
+    if (asked !== planAsked) return;   // a newer choice is on its way
+    const box = $('#exPlan');
+    const save = $('#exSave');
+    if (plan.problem) {
+      box.textContent = plan.problem;
+      box.classList.add('problem');
+      save.classList.add('off');
+      save.setAttribute('aria-disabled', 'true');
+      save.href = '#';
+      return;
+    }
+    // The runs found in the range, for the Run choice (keeping the one picked).
+    const runSel = $('#exRun');
+    const keep = runSel.value;
+    const runs = Object.entries(plan.runs || {}).sort();
+    runSel.textContent = '';
+    runSel.append(el('option', { value: '', text: runs.length ? 'every run' : 'every turn (no run tags found)' }));
+    for (const [tag, count] of runs) runSel.append(el('option', { value: tag, text: `${tag} (${count})` }));
+    if (keep && !runs.some(([t]) => t === keep)) runSel.append(el('option', { value: keep, text: keep }));
+    runSel.value = keep;
+
+    const mb = plan.bytes / (1024 * 1024);
+    box.classList.remove('problem');
+    box.textContent = `${plan.count} turn${plan.count === 1 ? '' : 's'} from ${plan.sessions.length} session${plan.sessions.length === 1 ? '' : 's'}`
+      + ` (#${plan.from.n} to #${plan.to.n}${plan.run ? ', run ' + plan.run : ''}), about ${mb < 0.1 ? '0.1' : mb.toFixed(1)} MB.`;
+    save.classList.remove('off');
+    save.removeAttribute('aria-disabled');
+    save.href = '/api/export?' + exportQuery().toString();
+  }, 250);
+}
+
+function fillExportSessions(select, value) {
+  select.textContent = '';
+  for (const s of exportSessions()) select.append(el('option', { value: s.id, text: sessionText(s) }));
+  if (value && exportSessions().some(s => s.id === value)) select.value = value;
+}
+
+// The first or last turn number of the session picked on that row.
+async function endOf(which) {
+  const id = $(which === 'from' ? '#exFromS' : '#exToS').value;
+  const v = id === session.id ? session : await api('/api/session?id=' + encodeURIComponent(id));
+  const items = v.items || [];
+  if (!items.length) return;
+  $(which === 'from' ? '#exFromN' : '#exToN').value = which === 'from' ? items[0].n : items[items.length - 1].n;
+  replan();
+}
+
+function openExport() {
+  const own = exportSessions();
+  if (!own.length) return;
+  // Starts from the request on show (in your own session) to the newest turn of that session.
+  const here = session && session.kind !== 'package' ? session.id : own[0].id;
+  fillExportSessions($('#exFromS'), here);
+  fillExportSessions($('#exToS'), here);
+  const items = session && session.id === here ? session.items : [];
+  $('#exFromN').value = currentN != null && session.id === here ? currentN : (items[0] ? items[0].n : '');
+  $('#exToN').value = items.length ? items[items.length - 1].n : '';
+  $('#exRun').value = $('#runFilter').value || '';
+  $('#exPlan').textContent = 'Working out what that range holds…';
+  $('#exportDialog').showModal();
+  replan();
+}
+
+$('#exportBtn').addEventListener('click', openExport);
+$('#exClose').addEventListener('click', () => $('#exportDialog').close());
+for (const id of ['#exFromS', '#exToS', '#exRun', '#exLabels']) $(id).addEventListener('change', replan);
+for (const id of ['#exFromN', '#exToN']) $(id).addEventListener('input', replan);
+$('#exFromHere').addEventListener('click', () => {
+  if (currentN == null || session.kind === 'package') return;
+  $('#exFromS').value = session.id; $('#exFromN').value = currentN; replan();
+});
+$('#exToHere').addEventListener('click', () => {
+  if (currentN == null || session.kind === 'package') return;
+  $('#exToS').value = session.id; $('#exToN').value = currentN; replan();
+});
+$('#exFromStart').addEventListener('click', () => endOf('from'));
+$('#exToEnd').addEventListener('click', () => endOf('to'));
+$('#exSave').addEventListener('click', e => { if ($('#exSave').classList.contains('off')) e.preventDefault(); });
+
+
+// ----------------------------------------------------------------------------
 // 8. Filters, keyboard shortcuts, window size on opening, start-up
 // ----------------------------------------------------------------------------
 
@@ -719,6 +872,7 @@ $('#live').addEventListener('change', () => { if ($('#live').checked) liveUpdate
 $('#onlyFlagged').addEventListener('change', drawLists);
 $('#ruleFilter').addEventListener('change', drawLists);
 $('#kindFilter').addEventListener('change', drawLists);
+$('#runFilter').addEventListener('change', drawLists);
 
 // Keyboard shortcuts. Single keys work when you are not typing in a box.
 const KEYS = [
@@ -731,6 +885,7 @@ const KEYS = [
   ['0  1  2  3', 'Show all requests / story turns / Summarize / script requests'],
   ['E', 'Open or close all sections of the request'],
   ['B', 'Text completion: show the prompt as one block / as sections'],
+  ['P', 'Package: save a range of turns to share'],
   ['?', 'This list'],
   ['Esc', 'Close a popup'],
 ];
@@ -782,6 +937,7 @@ document.addEventListener('keydown', e => {
     l: () => toggle('#live'),
     e: toggleAllSections,
     b: () => { oneBlock = !oneBlock; if (currentN != null) showRecord(currentN); },
+    p: openExport,
     '?': showKeys,
   };
   const act = actions[key.length === 1 ? key.toLowerCase() : key] || (/^[0-3]$/.test(key) ? () => showKind(Number(key)) : null);
