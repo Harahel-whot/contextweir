@@ -53,14 +53,31 @@ function makeSession(name, tags, summaryExtra = {}) {
   ok(PKG.findRunTag(def.re, ['x'.repeat(PKG.LIMITS.searchChars) + '[[run:late]]']) === null, 'a tag past the searched start of a message is not looked for');
   const off = PKG.compileRunPattern('');
   ok(off.re === null && off.problem === null, 'an empty pattern switches tags off without a problem');
-  for (const [bad, why] of [['(a+)+$', 'repeated group'], ['(\\w*)*x', 'repeated group'], ['(x)\\1', 'back-reference'], ['[', 'invalid'], ['a'.repeat(201), 'too long'], [42, 'not text']]) {
+  // Security review 9 Dec: free-form patterns slipped past a screen ((a|a)*b took 94 s on 30 characters), so a
+  // pattern must now have one fixed shape: literal text, one ([class]{m,n}) group, literal text.
+  for (const [bad, why] of [['(a+)+$', 'repeated group'], ['(\\w*)*x', 'repeated group'], ['(x)\\1', 'back-reference'],
+    ['(a|a)*b', 'alternation repeated'], ['((a+))+b', 'group in a group'], ['(?:(a)+)+b', 'non-capturing repeat'],
+    ['(?<x>a)\\k<x>', 'named back-reference'], ['\\w*\\w*\\w*x', 'stacked repeats'], ['x([a-z]+)y', 'unbounded repeat'],
+    ['([a-z]{1,500})', 'repeat over 100'], ['(?=a)([a-z]{1,9})', 'look-ahead'], ['[', 'invalid'], ['a'.repeat(201), 'too long'], [42, 'not text']]) {
     const r = PKG.compileRunPattern(bad);
     ok(r.re === null && !!r.problem, `refused: ${why}`, r.problem);
   }
   const own = PKG.compileRunPattern('RUN=(\\w{1,20})');
   ok(PKG.findRunTag(own.re, ['RUN=chat7 ...']) === 'chat7', 'a pattern of the user\'s own works (first group is the tag)');
-  const whole = PKG.compileRunPattern('#run-[a-z0-9]{4}');
-  ok(PKG.findRunTag(whole.re, ['see #run-ab12']) === '#run-ab12', 'with no group the whole match is the tag');
+  const exact = PKG.compileRunPattern('#run-([a-z0-9]{4})');
+  ok(PKG.findRunTag(exact.re, ['see #run-ab12']) === 'ab12', 'an exact {n} repeat is allowed');
+  let slowest = 0;
+  for (const src of [undefined, 'RUN=(\\w{1,20})', '([^\\]]{1,100})x', '#run-([a-z0-9]{4})']) {
+    const re = PKG.compileRunPattern(src).re;
+    for (const text of ['a'.repeat(20000), '[[run:' + 'a'.repeat(19990), 'RUN=' + 'b'.repeat(19990)]) {
+      const t0 = Date.now(); PKG.findRunTag(re, [text]); slowest = Math.max(slowest, Date.now() - t0);
+    }
+  }
+  ok(slowest < 100, 'every allowed shape searches a 20,000-character message quickly', slowest + ' ms at worst');
+  const parts = PKG.cleanRecord({ request: { messages: [{ role: 'user', content: Array.from({ length: 5000 }, () => ({ text: 'x' })) }, ...Array.from({ length: 3000 }, () => ({ role: 'user', content: 'y' }))] } });
+  ok(parts.request.messages.length === PKG.LIMITS.messages && parts.request.messages[0].content.length === PKG.LIMITS.contentParts, 'received messages and their parts are capped');
+  const outgoing = PKG.withoutSecrets({ n: 1, api_key: 'k', request: { messages: [], api_key: 'sk-1', apiKey: 'x', auth_token: 'y', temperature: 1 } });
+  ok(!JSON.stringify(outgoing).includes('sk-1') && outgoing.request.temperature === 1 && !('apiKey' in outgoing.request) && !('api_key' in outgoing), 'key-like fields are left out of an outgoing record');
   ok(PKG.cleanTag('a\u0000b\nc' + 'x'.repeat(100)).length === PKG.LIMITS.tagChars && !/[\u0000\n]/.test(PKG.cleanTag('a\u0000b\nc')), 'tags are kept printable and short');
 
   // --- sessions with run tags -----------------------------------------------------------
@@ -183,6 +200,39 @@ function makeSession(name, tags, summaryExtra = {}) {
   const jt = await get(port, '/api/record?id=' + enc('import:junk.pa-package.jsonl') + '&n=2');
   ok(jt.status === 200 && jt.json.mode === 'text', 'a received text-completion turn is read as one');
 
+  // Security review 9 Dec, replayed: a line over the limit is skipped by its size alone; a package of
+  // more turns than the cap is read up to the cap; pieces built to make labelling slow no longer do.
+  write('bigline.pa-package.jsonl', JSON.stringify({ format: 'promptassay-package', version: 1, sessions: [{ name: 's' }] }) + '\n'
+    + '{"s":0,"rec":{"request":{"messages":[{"role":"user","content":"' + 'x'.repeat(PKG.LIMITS.lineBytes + 10) + '"}]}}}\n'
+    + JSON.stringify({ s: 0, n: 1, rec: { request: { messages: [{ role: 'user', content: 'fine' }] } } }) + '\n');
+  let t0 = Date.now();
+  const big = await get(port, '/api/session?id=' + enc('import:bigline.pa-package.jsonl'));
+  ok(big.status === 200 && big.json.items.length === 1 && big.json.package.skipped === 1, 'a turn line over the size limit is skipped without being read', `${Date.now() - t0} ms`);
+  const many = [JSON.stringify({ format: 'promptassay-package', version: 1, sessions: [{ name: 's' }] })];
+  for (let i = 0; i < PKG.LIMITS.turns + 5000; i++) many.push('{"s":0,"rec":{}}');
+  write('many.pa-package.jsonl', many.join('\n') + '\n');
+  t0 = Date.now();
+  const mv = await get(port, '/api/session?id=' + enc('import:many.pa-package.jsonl'));
+  ok(mv.status === 200 && mv.json.items.length === PKG.LIMITS.turns && mv.json.package.cut === PKG.LIMITS.turns, 'a package is read up to the turn cap and says so', `${Date.now() - t0} ms`);
+  const base = Array.from({ length: 3000 }, (_, i) => String.fromCharCode(97 + ((i * 7919) % 26))).join('');
+  const slowPieces = Array.from({ length: 2000 }, (_, i) => ({ label: 'p' + i, kind: 'lorebook', content: base.slice(i, i + 24) + '{{user}}zyxwvutsrqponmlkjihgf' }));
+  write('slow.pa-package.jsonl', JSON.stringify({ format: 'promptassay-package', version: 1, sessions: [{ name: 's' }], pieces: slowPieces }) + '\n'
+    + JSON.stringify({ s: 0, n: 1, rec: { request: { messages: [{ role: 'system', content: base.repeat(200) }] } } }) + '\n');
+  t0 = Date.now();
+  const slow = await get(port, '/api/record?id=' + enc('import:slow.pa-package.jsonl') + '&n=1');
+  const took = Date.now() - t0;
+  ok(slow.status === 200 && took < 8000, 'pieces made to slow labelling down no longer freeze it (22 s before the fix)', took + ' ms');
+  try {
+    fs.symlinkSync(path.join(W, 'imports', fileName), path.join(W, 'imports', 'linked.pa-package.jsonl'));
+    const linked = (await get(port, '/api/sessions')).json.sessions.some(x => x.name === 'linked.pa-package.jsonl');
+    ok(!linked, 'a link in the imports folder is not followed');
+  } catch (e) { ok(true, 'a link in the imports folder is not followed (links not allowed here: ' + e.code + ')'); }
+  const keyDir = path.join(W, 'logs', 'session_2026-03-04T10-00-00-000Z');
+  fs.mkdirSync(keyDir, { recursive: true });
+  fs.writeFileSync(path.join(keyDir, 'records.jsonl'), JSON.stringify({ n: 1, request: { messages: [{ role: 'user', content: 'hi' }], api_key: 'sk-SECRET-123' }, reply: 'ok' }) + '\n');
+  const keyed = await get(port, `/api/export?from=${enc(id('session_2026-03-04T10-00-00-000Z'))}`);
+  ok(keyed.status === 200 && !keyed.body.includes('sk-SECRET-123'), 'a key sent in the request body is left out of the package');
+
   // --- nothing new can be posted or reached from elsewhere ------------------------------
   const post = await H.request({ port, method: 'POST', pathName: '/api/export?' + q, body: { a: 1 }, headers: { origin: `http://127.0.0.1:${port}` } });
   ok(post.status === 405, 'POST to the export address is refused (read-only)', post.status);
@@ -198,7 +248,7 @@ function makeSession(name, tags, summaryExtra = {}) {
   fs.writeFileSync(path.join(W, 'settings.json'), JSON.stringify({ logDirs: [path.join(W, 'logs')], showDemo: false, showThanks: false, importDir: path.join(W, 'imports'), runTagPattern: '(a+)+' }));
   pa = await H.startTool(H.PA, env);
   const refused = (await get(pa.port, '/api/session?id=' + enc(id('session_2026-03-01T10-00-00-000Z')))).json;
-  ok(refused.runTags.on === false && /repeated group/.test(refused.runTags.problem || '') && refused.items.every(i => i.run === null), 'a refused pattern: tags off, the reason given');
+  ok(refused.runTags.on === false && /must be literal text/.test(refused.runTags.problem || '') && refused.items.every(i => i.run === null), 'a refused pattern: tags off, the reason given');
   const errs = (await get(pa.port, '/api/errors')).json;
   ok(errs.recent.some(e => e.code === 'PA-RUN-PATTERN') && !!errs.codes['PA-RUN-PATTERN'], 'and noted with its code PA-RUN-PATTERN');
   const report = (await get(pa.port, '/api/diagnostic')).json.text;

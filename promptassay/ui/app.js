@@ -250,7 +250,8 @@ function packageLine(p) {
   }).join('; ');
   box.append(`made ${made} with ${p.made ? p.made.tool + ' ' + p.made.version : '?'}`
     + `${p.range && p.range.run ? ` · run ${p.range.run}` : ''} · ${p.pieces} labelling pieces · from ${from}`
-    + (p.skipped ? ` · ${p.skipped} unreadable turn(s) skipped` : ''));
+    + (p.skipped ? ` · ${p.skipped} unreadable turn(s) skipped` : '')
+    + (p.cut ? ` · only the first ${p.cut} turns read` : ''));
   return box;
 }
 

@@ -36,13 +36,18 @@ problem found was fixed, each with a test that replays it. No human security aud
   "Don't show this again" in that file, from its own window only.
 - **Packages (PromptAssay 0.5).** A package of turns is saved by your browser as a download;
   PromptAssay only streams it. It holds those turns' full prompts and replies, and the text of the
-  lorebook entries and card fields they used (that can be switched off), but no folder paths,
-  settings or keys. A package you receive is read only from the imports folder (there is no upload)
-  and treated as untrusted: its header and every turn are rebuilt in a fixed shape, clipped and
-  size-limited before use, odd lines are skipped, and the page shows all of it as plain text.
-  Received files are never changed or run.
-- **Run tags.** The run tag pattern is a setting you write; patterns that can freeze a search
-  (repeated groups, back-references) are refused, and only the start of each message is searched.
+  lorebook entries and card fields they used (that can be switched off), but no folder paths or
+  settings; request fields whose names look like secrets (`api_key`, `token`...) are left out. A
+  package you receive is read only from the imports folder (there is no upload; links there are not
+  followed) and treated as untrusted: its header and every turn are rebuilt in a fixed shape,
+  clipped and size-limited before use (8 MB a turn, 50,000 turns, 5,000 labelling pieces), odd lines
+  are skipped, and the page shows all of it as plain text. Received files are never changed or run.
+  Saving a package is an ordinary address in the window; a very old browser that does not say which
+  site sent a request could be tricked by another site into saving one to your Downloads (it could
+  not read it, and would need to guess the window's random port).
+- **Run tags.** The run tag pattern is a setting you write, in one fixed simple shape (literal text,
+  one character class with at most 100 repeats, literal text), so a search can never take long; only
+  the start of each message is searched.
 - **The diagnostic report** holds versions, settings, counts, recent error codes and the tools' own
   console lines: never prompts, replies or lorebook text. Folder paths are shortened unless you ask
   for full paths. You see all of it before saving, and it is never sent anywhere.

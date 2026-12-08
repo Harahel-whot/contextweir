@@ -101,12 +101,12 @@ const CODES = {
   },
   'PA-RUN-PATTERN': {
     title: 'The run tag pattern was refused',
-    means: 'The "runTagPattern" setting is not a usable pattern: too long, not valid, or shaped in a way that can freeze a search (a repeated group such as (a+)+, or a back-reference). Run tags are off until it is fixed.',
+    means: 'The "runTagPattern" setting is not in the one shape PromptAssay accepts: literal text, then one group holding a single character class with {m,n} (n at most 100), then literal text, such as RUN=(\\w{1,20}). Other shapes can make a search take hours, so they are refused. Run tags are off until it is fixed.',
     fix: 'Fix "runTagPattern" in settings.json and start PromptAssay again. Delete the line to get the default, [[run:...]].',
   },
   'PA-PACKAGE-BAD': {
     title: 'A received package could not be read (in full)',
-    means: 'A file in the imports folder is not a PromptAssay package, is from a newer PromptAssay, is larger than 1 GB, or has turn lines that could not be read (those are skipped).',
+    means: 'A file in the imports folder is not a PromptAssay package, is from a newer PromptAssay, is larger than 1 GB, has turn lines that could not be read or are larger than 8 MB (those are skipped), or holds more than 50,000 turns (the rest are not read).',
     fix: 'Ask the sender to save the package again with PromptAssay 0.5 or newer, and check the file was not cut short while it was sent.',
   },
   'PA-EXPORT-RANGE': {

@@ -36,13 +36,17 @@ const LIMITS = {
   patternChars: 200,          // longest run tag pattern accepted
   searchChars: 20000,         // characters searched for the tag at the start of each message
   tagChars: 60,               // longest tag kept
-  headerBytes: 16 * 1024 * 1024,   // longest header line (it carries the pieces)
-  lineBytes: 64 * 1024 * 1024,     // longest turn line
+  headerBytes: 8 * 1024 * 1024,    // longest header line (it carries the pieces)
+  lineBytes: 8 * 1024 * 1024,      // longest turn line (a real turn is well under 1 MB)
   fileBytes: 1024 * 1024 * 1024,   // largest package listed (1 GB)
+  turns: 50000,               // most turns read from one package; the rest are not read
   sessions: 5000,             // most sessions one package may name
-  pieces: 20000,              // most pieces one package may carry
-  pieceChars: 200000,         // longest piece text
+  pieces: 5000,               // most pieces one package may carry
+  pieceChars: 100000,         // longest piece text
   labelChars: 200,
+  messages: 2000,             // most messages in one received request
+  contentParts: 200,          // most text parts in one received message
+  tagMax: 100,                // the largest {1,n} a run tag pattern may use
 };
 
 const DEFAULT_RUN_TAG_PATTERN = '\\[\\[run:([A-Za-z0-9._-]{1,40})\\]\\]';
@@ -51,9 +55,17 @@ const DEFAULT_RUN_TAG_PATTERN = '\\[\\[run:([A-Za-z0-9._-]{1,40})\\]\\]';
 // Run tags
 // ----------------------------------------------------------------------------
 
-// A quantified group that is itself quantified, e.g. (a+)+ or (\w*)*: the classic shape
-// that makes a regular expression take forever on some text. Also back-references.
-const RISKY_PATTERN_RE = /\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d)|\\[1-9]/;
+// A run tag pattern must have one fixed shape (security review 9 Dec: screening free-form patterns
+// for slow shapes missed too many, and a pattern also runs over received packages):
+//   literal text, then ONE group holding one character class with {n} or {m,n} (n at most 100), then
+//   literal text. E.g. the default \[\[run:([A-Za-z0-9._-]{1,40})\]\], or RUN=(\w{1,20}).
+// Literal text is ordinary characters, or a backslash before a punctuation mark or s (a space).
+// A class is [...] (no brackets inside, backslash escapes allowed), \w or \d. Nothing else (no
+// alternatives, no other repeats, no look-arounds, no back-references), so a search takes at most
+// n steps per position: never long.
+const LITERAL = String.raw`(?:[^\\\[\](){}.*+?^$|]|\\[\\\[\](){}.*+?^$|/:=#\-_s!@%&,;<>'"~\`])`;
+const CLASS = String.raw`(?:\[\^?(?:[^\\\[\]]|\\[^\s])+\]|\\[wd])`;
+const PATTERN_SHAPE = new RegExp(String.raw`^${LITERAL}{0,80}\((${CLASS})\{(\d{1,3})(?:,(\d{1,3}))?\}\)${LITERAL}{0,80}$`);
 
 // Turn the setting into a regular expression. Returns { re, problem }:
 // re is null when tags are off (an empty setting) or the pattern was refused.
@@ -62,7 +74,10 @@ function compileRunPattern(source) {
   if (typeof source !== 'string') return { re: null, problem: 'runTagPattern must be text' };
   if (!source.trim()) return { re: null, problem: null };   // switched off on purpose
   if (source.length > LIMITS.patternChars) return { re: null, problem: `runTagPattern is longer than ${LIMITS.patternChars} characters` };
-  if (RISKY_PATTERN_RE.test(source)) return { re: null, problem: 'runTagPattern has a repeated group or a back-reference, which can freeze a search' };
+  const shape = PATTERN_SHAPE.exec(source);
+  if (!shape) return { re: null, problem: 'runTagPattern must be literal text, one ([class]{m,n}) group, literal text (see help)' };
+  const most = Number(shape[3] !== undefined ? shape[3] : shape[2]);
+  if (most > LIMITS.tagMax || most < 1 || Number(shape[2]) > most) return { re: null, problem: `runTagPattern's {m,n} must have n between 1 and ${LIMITS.tagMax}` };
   try {
     return { re: new RegExp(source), problem: null };
   } catch (e) {
@@ -195,7 +210,7 @@ function cleanMessage(m) {
   if (!isObj(m)) return null;
   let content = '';
   if (typeof m.content === 'string') content = m.content;
-  else if (Array.isArray(m.content)) content = m.content.filter(isObj).map(part => ({ type: 'text', text: str(part.text, 4e6) }));
+  else if (Array.isArray(m.content)) content = m.content.slice(0, LIMITS.contentParts).filter(isObj).map(part => ({ type: 'text', text: str(part.text, 4e6) }));
   return { role: str(m.role, 40) || 'unknown', content, ...(typeof m.name === 'string' ? { name: str(m.name, 120) } : {}) };
 }
 
@@ -211,7 +226,7 @@ function cleanRecord(rec) {
       const key = str(k, 60);
       if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
       if (key === 'messages') {
-        if (Array.isArray(v)) request.messages = v.slice(0, 5000).map(cleanMessage).filter(Boolean);
+        if (Array.isArray(v)) request.messages = v.slice(0, LIMITS.messages).map(cleanMessage).filter(Boolean);
       } else if (key === 'prompt') {
         if (typeof v === 'string') request.prompt = v;
       } else if (typeof v === 'number' || typeof v === 'boolean') request[key] = v;
@@ -233,6 +248,19 @@ function cleanRecord(rec) {
   };
 }
 
+// A record on its way out in a package: the same record, without any request field whose name looks
+// like a secret (a backend that takes its key in the body, not a header). Old logger records too.
+const SECRET_NAME_RE = /key|token|secret|auth|passw|cookie|bearer/i;
+function withoutSecrets(rec) {
+  if (!isObj(rec) || !isObj(rec.request)) return rec;
+  const request = {};
+  for (const [k, v] of Object.entries(rec.request)) if (!SECRET_NAME_RE.test(k)) request[k] = v;
+  const out = {};
+  for (const [k, v] of Object.entries(rec)) if (!SECRET_NAME_RE.test(k)) out[k] = v;
+  out.request = request;
+  return out;
+}
+
 // One turn line of a received package: { s, n, rec } with rec rebuilt by cleanRecord, or null
 // to skip a line that is not a turn.
 function readTurnLine(line, sessionCount) {
@@ -248,5 +276,5 @@ function readTurnLine(line, sessionCount) {
 
 module.exports = {
   PACKAGE_FORMAT, PACKAGE_VERSION, PACKAGE_SUFFIX, PACKAGE_NAME_RE, LIMITS, DEFAULT_RUN_TAG_PATTERN,
-  compileRunPattern, findRunTag, cleanTag, packageFileName, makeHeader, readHeader, readTurnLine, cleanRecord,
+  compileRunPattern, findRunTag, cleanTag, packageFileName, makeHeader, readHeader, readTurnLine, cleanRecord, withoutSecrets,
 };

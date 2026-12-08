@@ -225,7 +225,7 @@ function listSessions() {
     const found = [];
     for (const name of names.filter(n => PKG.PACKAGE_NAME_RE.test(n))) {
       try {
-        const st = fs.statSync(path.join(settings.importDir, name));
+        const st = fs.lstatSync(path.join(settings.importDir, name));   // lstat: a link is not followed
         if (!st.isFile()) continue;
         if (st.size > PKG.LIMITS.fileBytes) { diag.note('PA-PACKAGE-BAD', `${name}: larger than 1 GB`); continue; }
         found.push({ id: `import:${name}`, src: 'import', name, kind: 'package', imported: true, file: path.join(settings.importDir, name), mtime: st.mtimeMs });
@@ -411,12 +411,14 @@ function oldFlags(list) {
   }));
 }
 
-// Every line of a JSON Lines file, with its byte range: calls each(text, start, end).
+// Every line of a JSON Lines file: calls each(start, end, text), where text() decodes the line
+// only when asked (so an oversized line can be refused by its byte length first). each may return
+// false to stop.
 function eachLine(buf, each) {
   let start = 0;
   for (let i = 0; i <= buf.length; i++) {
     if (i < buf.length && buf[i] !== 0x0a) continue;   // 0x0a: end of line
-    if (i > start) each(buf.toString('utf8', start, i), start, i);
+    if (i > start && each(start, i, () => buf.toString('utf8', start, i)) === false) return;
     start = i + 1;
   }
 }
@@ -430,22 +432,28 @@ function indexPackage(s, ctx) {
   let header = null;
   let problem = null;
   let skipped = 0;
-  eachLine(buf, (line, start, end) => {
-    if (problem) return;
+  let cut = false;
+  eachLine(buf, (start, end, line) => {
+    if (problem) return false;
     if (!header) {
-      try { header = PKG.readHeader(line); } catch (e) { problem = e.message; }
-      return;
+      if (end - start > PKG.LIMITS.headerBytes) { problem = 'the header is too large'; return false; }
+      try { header = PKG.readHeader(line()); } catch (e) { problem = e.message; }
+      return !problem;
     }
-    const t = PKG.readTurnLine(line, header.sessions.length);
-    if (!t) { skipped++; return; }
+    if (items.length >= PKG.LIMITS.turns) { cut = true; return false; }
+    if (end - start > PKG.LIMITS.lineBytes) { skipped++; return true; }
+    const t = PKG.readTurnLine(line(), header.sessions.length);
+    if (!t) { skipped++; return true; }
     const seq = items.length + 1;
     const from = header.sessions[t.s];
     items.push({ ...summarise(seq, t.rec, undefined, ctx), origin: { session: from.name, n: t.n }, s: t.s, at: [start, end] });
+    return true;
   });
   if (!header && !problem) problem = 'the file is empty';
+  if (cut) diag.note('PA-PACKAGE-BAD', `${s.name}: more than ${PKG.LIMITS.turns} turns; the rest are not read`);
   if (problem) diag.note('PA-PACKAGE-BAD', `${s.name}: ${problem}`);
   if (skipped) diag.note('PA-PACKAGE-BAD', `${s.name}: ${skipped} unreadable turn line(s) skipped`);
-  return { items, header, problem, skipped };
+  return { items, header, problem, skipped, cut };
 }
 
 // The turn list for a session (cached until its files change).
@@ -464,9 +472,9 @@ function indexSession(s) {
     // One JSON record per line. Each item remembers its byte range ("at"), so
     // the full record can be read later without reading the whole file.
     const buf = fs.readFileSync(path.join(s.dir, 'records.jsonl'));
-    eachLine(buf, (line, start, end) => {
+    eachLine(buf, (start, end, line) => {
       try {
-        const rec = JSON.parse(line);
+        const rec = JSON.parse(line());
         items.push({ ...summarise(rec.n, rec, undefined, ctx), at: [start, end] });
       } catch (_) { /* a half-written last line: skip */ }
     });
@@ -709,17 +717,19 @@ function locate(item, t) {
     let ok = true;
     for (let i = anchor - 1; i >= 0 && ok; i--) {
       const gap = allowed(parts[i + 1].macrosBefore);
+      // Searched only inside the window (security review 9 Dec: an unbounded search let a received
+      // package's pieces make this scan whole messages hundreds of times over).
       const windowStart = Math.max(0, start - parts[i].text.length - gap);
-      const found = t.lastIndexOf(parts[i].text, start - parts[i].text.length);
-      if (found < windowStart || found < 0) ok = false;
-      else start = found;
+      const idx = t.substring(windowStart, start).lastIndexOf(parts[i].text);
+      if (idx < 0) ok = false;
+      else start = windowStart + idx;
     }
     // Rightwards: each later stretch must start within its gap after the one before ends.
     let end = at + parts[anchor].text.length;
     for (let i = anchor + 1; i < parts.length && ok; i++) {
-      const found = t.indexOf(parts[i].text, end);
-      if (found < 0 || found - end > allowed(parts[i].macrosBefore)) ok = false;
-      else end = found + parts[i].text.length;
+      const idx = t.substring(end, end + allowed(parts[i].macrosBefore) + parts[i].text.length).indexOf(parts[i].text);
+      if (idx < 0) ok = false;
+      else end = end + idx + parts[i].text.length;
     }
     if (!ok) continue;
 
@@ -1155,7 +1165,7 @@ async function sendPackage(res, plan, labels, demo) {
       if (res.destroyed) return;   // the person cancelled the download
       let rec;
       try { rec = readRecord(sess, item); } catch (_) { continue; }   // a line that went bad meanwhile
-      const wait = write(JSON.stringify({ s, n: item.n, rec }));
+      const wait = write(JSON.stringify({ s, n: item.n, rec: PKG.withoutSecrets(rec) }));
       if (wait) await wait;
     }
   }
@@ -1285,7 +1295,7 @@ function sessionView(s) {
     runTags: { on: !!settings.runTag, problem: settings.runTagProblem || null, runs },
     // A received package: who made it, the range it holds and the sessions its turns came from.
     package: pkg ? {
-      problem: pkg.problem, skipped: pkg.skipped,
+      problem: pkg.problem, skipped: pkg.skipped, cut: pkg.cut ? PKG.LIMITS.turns : 0,
       made: pkg.header ? pkg.header.made : null,
       range: pkg.header ? pkg.header.range : null,
       pieces: pkg.header ? pkg.header.pieces.length : 0,

@@ -115,7 +115,7 @@ Unknown keys are refused. PromptAssay's `promptassay/settings.json` has only `lo
 folders with sessions), `worldsDir` and `charactersDir` (SillyTavern's lorebook and character
 folders, for labelling), `showDemo` (true/false), `instructDir`, `showThanks` (true/false; the
 thank-you note), `runTagPattern` (the run tag's pattern, default `\\[\\[run:([A-Za-z0-9._-]{1,40})\\]\\]`;
-empty = off) and `importDir` (where received `.pa-package.jsonl` packages are read from, default
+one fixed shape only: literal text, one `([class]{m,n})` group with n at most 100, literal text; empty = off) and `importDir` (where received `.pa-package.jsonl` packages are read from, default
 `imports`). It is read at start; restart PromptAssay after editing it. Package format: the header
 comment of `promptassay/lib/packages.js`.
 
