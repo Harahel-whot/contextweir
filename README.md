@@ -1,6 +1,6 @@
 # ContextWeir and PromptAssay
 
-<!-- ContextWeir 0.6.0.0 and PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
+<!-- ContextWeir 0.6.0.0 and PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
      Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
      Licence: CC BY 4.0 (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir -->
 

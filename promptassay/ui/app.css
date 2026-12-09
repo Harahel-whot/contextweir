@@ -1,4 +1,4 @@
-/* PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
+/* PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
    Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
    Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir */
 /* PromptAssay window. Plain CSS, no external fonts or files. */
@@ -175,3 +175,5 @@ dialog .explan { font-size: 13px; margin: 10px 0 0; padding: 8px; border: 1px so
 dialog .explan.problem { border-color: var(--warning); }
 dialog .buttons a.button.off { opacity: .45; pointer-events: none; }
 .v.imported { color: var(--warning); }
+dialog .exnote { display: block; font-size: 13px; margin-top: 8px; color: var(--muted, #9aa4b2); }
+dialog .exnote textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px; font: inherit; }

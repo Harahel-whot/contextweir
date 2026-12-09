@@ -1,4 +1,4 @@
-// PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
@@ -22,6 +22,19 @@
 // turns contained, so the reader sees the labels without the sender's files.
 // A received package is UNTRUSTED: everything read from it is checked,
 // clipped and given a fixed shape here before PromptAssay uses it.
+//
+// THE FORMAT, FOR ANY TOOL THAT READS OR WRITES IT (version 1):
+//   header: { format: "promptassay-package", version: 1, made: {tool, version, time},
+//             range: {from: {session, n}, to: {session, n}, run, count, untagged?},
+//             sessions: [{name, kind, count, summary?}], pieces: [{label, kind, content}],
+//             senderNote?, runTagPattern? }
+//   turn:   { s, n, run?, rec }   rec holds request.messages (chat) OR request.prompt (text),
+//             the request's plain settings, reply, time, seconds, swipe, endpoint, status, and
+//             flags [{name, severity, match}]. A reader may rely on these and nothing more.
+//   VERSION RULE: new fields may appear at any time and a reader ignores fields it does not
+//   know; the version number changes only when an older reader would MISREAD a file.
+//   range.count is the number of turn lines that follow: a reader compares, to notice a
+//   file cut short in transfer. "run" on a turn is the tag as the SENDER found it.
 // ============================================================================
 
 'use strict';
@@ -47,6 +60,7 @@ const LIMITS = {
   messages: 2000,             // most messages in one received request
   contentParts: 200,          // most text parts in one received message
   tagMax: 100,                // the largest {1,n} a run tag pattern may use
+  senderNoteChars: 2000,      // the sender's note in the Package window
 };
 
 const DEFAULT_RUN_TAG_PATTERN = '\\[\\[run:([A-Za-z0-9._-]{1,40})\\]\\]';
@@ -113,15 +127,17 @@ function packageFileName(from, to, run) {
   return `log_${stamp(from.session)}_n${from.n}_to_${stamp(to.session)}_n${to.n}${tag}${PACKAGE_SUFFIX}`;
 }
 
-function makeHeader({ tool, version, made, from, to, run, sessions, pieces, count }) {
+function makeHeader({ tool, version, made, from, to, run, untagged, sessions, pieces, count, senderNote, runTagPattern }) {
   return {
     format: PACKAGE_FORMAT,
     version: PACKAGE_VERSION,
     made: { tool, version, time: made },
     note: 'Holds the full prompts and replies of these turns, as they were sent and received.',
-    range: { from, to, run: run || null, count },
+    range: { from, to, run: run || null, count, ...(untagged ? { untagged: true } : {}) },
     sessions,
     pieces,
+    ...(senderNote ? { senderNote: str(senderNote, LIMITS.senderNoteChars) } : {}),
+    ...(runTagPattern ? { runTagPattern: str(runTagPattern, LIMITS.patternChars) } : {}),
   };
 }
 
@@ -186,9 +202,11 @@ function readHeader(line) {
   }
   return {
     made: { tool: str(made.tool, 40), version: str(made.version, 30), time: str(made.time, 40) },
-    range: { from: end(range.from), to: end(range.to), run: range.run ? cleanTag(range.run) : null, count: int(range.count) },
+    range: { from: end(range.from), to: end(range.to), run: range.run ? cleanTag(range.run) : null, count: int(range.count), untagged: range.untagged === true },
     sessions,
     pieces,
+    senderNote: str(h.senderNote, LIMITS.senderNoteChars),
+    runTagPattern: str(h.runTagPattern, LIMITS.patternChars),
   };
 }
 
@@ -250,7 +268,22 @@ function cleanRecord(rec) {
 
 // A record on its way out in a package: the same record, without any request field whose name looks
 // like a secret (a backend that takes its key in the body, not a header). Old logger records too.
-const SECRET_NAME_RE = /key|token|secret|auth|passw|cookie|bearer/i;
+// Names that ARE secrets, matched whole (security review D's filter matched any name containing
+// "token", which also took max_tokens and its family: design review F1). A name is split into words
+// at _ - . and at a lower-to-upper change (apiKey), then judged.
+function isSecretName(name) {
+  const words = String(name).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) return false;
+  const joined = words.join('');
+  if (['key', 'apikey', 'authorization', 'auth', 'password', 'passwd', 'passphrase', 'secret', 'cookie', 'cookies',
+    'bearer', 'xapikey', 'credentials', 'credential'].includes(joined)) return true;
+  if (words.includes('secret') || words.includes('password') || words.includes('passwd') || words.includes('cookie')) return true;
+  const last = words[words.length - 1];
+  if (last === 'key' && words.length <= 3 && !['top', 'sort', 'cache', 'logit', 'stop', 'group'].includes(words[words.length - 2])) return true;
+  if (last === 'token' && words.length >= 2 && ['access', 'auth', 'api', 'bearer', 'refresh', 'session', 'id', 'oauth', 'csrf', 'x'].includes(words[words.length - 2])) return true;
+  return false;
+}
+const SECRET_NAME_RE = { test: isSecretName };
 function withoutSecrets(rec) {
   if (!isObj(rec) || !isObj(rec.request)) return rec;
   const request = {};
@@ -271,10 +304,10 @@ function readTurnLine(line, sessionCount) {
   const s = int(t.s);
   if (s === null || s >= sessionCount) return null;
   if (t.rec.request !== undefined && !isObj(t.rec.request)) return null;
-  return { s, n: int(t.n), rec: cleanRecord(t.rec) };
+  return { s, n: int(t.n), run: t.run ? cleanTag(t.run) : null, rec: cleanRecord(t.rec) };
 }
 
 module.exports = {
   PACKAGE_FORMAT, PACKAGE_VERSION, PACKAGE_SUFFIX, PACKAGE_NAME_RE, LIMITS, DEFAULT_RUN_TAG_PATTERN,
-  compileRunPattern, findRunTag, cleanTag, packageFileName, makeHeader, readHeader, readTurnLine, cleanRecord, withoutSecrets,
+  compileRunPattern, findRunTag, cleanTag, packageFileName, makeHeader, readHeader, readTurnLine, cleanRecord, withoutSecrets, isSecretName,
 };

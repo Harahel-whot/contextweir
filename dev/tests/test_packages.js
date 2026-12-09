@@ -233,6 +233,40 @@ function makeSession(name, tags, summaryExtra = {}) {
   const keyed = await get(port, `/api/export?from=${enc(id('session_2026-03-04T10-00-00-000Z'))}`);
   ok(keyed.status === 200 && !keyed.body.includes('sk-SECRET-123'), 'a key sent in the request body is left out of the package');
 
+  // --- 0.5.0.1 (design review 9 Dec): F1 settings kept, F2 cut short, F3 sender's tags, F4 untagged, sender's note ---
+  const setDir = path.join(W, 'logs', 'session_2026-03-05T10-00-00-000Z');
+  fs.mkdirSync(setDir, { recursive: true });
+  fs.writeFileSync(path.join(setDir, 'records.jsonl'), [
+    { n: 1, request: { messages: [{ role: 'system', content: '[[run:keep1]]\nhello' }], max_tokens: 300, max_new_tokens: 300, ban_eos_token: false, skip_special_tokens: true, api_key: 'sk-SECRET-9', apiKey: 'k', Authorization: 'Bearer x', access_token: 't' }, reply: 'a' },
+    { n: 2, request: { messages: [{ role: 'system', content: 'no tag here' }] }, reply: 'b' },
+    { n: 3, request: { messages: [{ role: 'system', content: 'none here either' }] }, reply: 'c' },
+  ].map(r => JSON.stringify(r)).join('\n') + '\n');
+  const sid5 = enc(id('session_2026-03-05T10-00-00-000Z'));
+  const setPkg = await get(port, `/api/export?from=${sid5}&note=${enc('it lost the plot at turn 2 <b>x</b>')}`);
+  const setLines = setPkg.body.split('\n').filter(Boolean);
+  const r1s = JSON.parse(setLines[1]).rec.request;
+  ok(r1s.max_tokens === 300 && r1s.max_new_tokens === 300 && r1s.ban_eos_token === false && r1s.skip_special_tokens === true, 'F1: max_tokens and the other *token* settings are kept');
+  ok(!setPkg.body.includes('sk-SECRET-9') && !('apiKey' in r1s) && !('Authorization' in r1s) && !('access_token' in r1s), 'F1: the secrets still go');
+  ok(JSON.parse(setLines[1]).run === 'keep1' && !('run' in JSON.parse(setLines[2])), 'F3: each turn line carries its run tag as the sender found it');
+  const setHeader = JSON.parse(setLines[0]);
+  ok(setHeader.senderNote === 'it lost the plot at turn 2 <b>x</b>' && typeof setHeader.runTagPattern === 'string' && setHeader.runTagPattern.length > 0, 'the header carries the sender\'s note and pattern');
+  const untaggedPlan = (await get(port, `/api/export-plan?from=${sid5}&untagged=1`)).json;
+  ok(untaggedPlan.count === 2 && untaggedPlan.untagged === true && untaggedPlan.untaggedCount === 2, 'F4: the plan can take only the turns with no run tag', JSON.stringify(untaggedPlan).slice(0, 100));
+  const allTagged = (await get(port, `/api/export-plan?from=${enc(id('session_2026-03-02T10-00-00-000Z'))}&untagged=1`)).json;
+  ok(/every turn in that range has a run tag/.test(allTagged.problem || ''), 'F4: a range with none untagged says so');
+  // The reader's pattern differs from the sender's: the sender's tags are still seen.
+  const otherTag = setLines.map((l, i) => i === 0 ? l : l.replace('[[run:keep1]]', 'RUNX=keep1'));
+  otherTag[1] = JSON.stringify({ ...JSON.parse(otherTag[1]), run: 'sender-own' });
+  write('sendertags.pa-package.jsonl', otherTag.join('\n') + '\n');
+  const sv = (await get(port, '/api/session?id=' + enc('import:sendertags.pa-package.jsonl'))).json;
+  ok(sv.items[0].run === 'sender-own' && sv.runTags.runs['sender-own'] === 1, 'F3: the reader uses the sender\'s tag, even where its own pattern finds nothing');
+  ok(sv.package.senderNote === 'it lost the plot at turn 2 <b>x</b>', 'the sender\'s note reaches the reader (as text)');
+  // F2: a file cut short.
+  write('cut.pa-package.jsonl', setLines.slice(0, 2).join('\n') + '\n');
+  const cv = (await get(port, '/api/session?id=' + enc('import:cut.pa-package.jsonl'))).json;
+  ok(cv.package.short && cv.package.short.got === 1 && cv.package.short.expected === 3, 'F2: a package cut short is noticed', JSON.stringify(cv.package.short));
+  ok(!sv.package.short, 'F2: a whole package is not called short');
+
   // --- nothing new can be posted or reached from elsewhere ------------------------------
   const post = await H.request({ port, method: 'POST', pathName: '/api/export?' + q, body: { a: 1 }, headers: { origin: `http://127.0.0.1:${port}` } });
   ok(post.status === 405, 'POST to the export address is refused (read-only)', post.status);

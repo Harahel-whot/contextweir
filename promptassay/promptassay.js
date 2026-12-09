@@ -1,4 +1,4 @@
-// PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
@@ -58,7 +58,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const TOOL = 'PromptAssay';
-const VERSION = '0.5.0.0';
+const VERSION = '0.5.0.1';
 const BUILT = '9 Dec 2026';   // the date this version's code last changed; shown beside the version
 
 // Error codes and the diagnostic report (lib/diagnostics.js, lib/error_codes.js). The console is
@@ -84,7 +84,7 @@ const ABOUT = {
   ],
   testedWith: ['SillyTavern 1.19.0 (chat completion)'],
   needs: 'Node.js 18 or newer; Edge, Chrome or Chromium for the app window (any browser works as a tab)',
-  writtenBy: [{ versions: '0.1 to 0.5.0.0', by: 'Claude Opus 5.5 (Anthropic)' }],
+  writtenBy: [{ versions: '0.1 to 0.5.0.1', by: 'Claude Opus 5.5 (Anthropic)' }],
   directedBy: 'Harahel-Whot',
   credit: 'Design and direction by Harahel-Whot; code, docs and testing written with Claude (Anthropic).',
   licence: 'MIT for the code, CC BY 4.0 for the help, docs and icons: free to use, change and share, '
@@ -446,14 +446,20 @@ function indexPackage(s, ctx) {
     if (!t) { skipped++; return true; }
     const seq = items.length + 1;
     const from = header.sessions[t.s];
-    items.push({ ...summarise(seq, t.rec, undefined, ctx), origin: { session: from.name, n: t.n }, s: t.s, at: [start, end] });
+    const item = summarise(seq, t.rec, undefined, ctx);
+    if (t.run) item.run = t.run;   // the tag as the sender found it (their pattern may differ from yours)
+    items.push({ ...item, origin: { session: from.name, n: t.n }, s: t.s, at: [start, end] });
     return true;
   });
   if (!header && !problem) problem = 'the file is empty';
   if (cut) diag.note('PA-PACKAGE-BAD', `${s.name}: more than ${PKG.LIMITS.turns} turns; the rest are not read`);
+  // The header says how many turn lines follow; fewer means the file was cut short (design review F2).
+  const expected = header && Number.isInteger(header.range.count) ? header.range.count : null;
+  const short = !problem && !cut && expected !== null && items.length + skipped < expected ? { got: items.length + skipped, expected } : null;
+  if (short) diag.note('PA-PACKAGE-BAD', `${s.name}: looks cut short (${short.got} of ${short.expected} turns)`);
   if (problem) diag.note('PA-PACKAGE-BAD', `${s.name}: ${problem}`);
   if (skipped) diag.note('PA-PACKAGE-BAD', `${s.name}: ${skipped} unreadable turn line(s) skipped`);
-  return { items, header, problem, skipped, cut };
+  return { items, header, problem, skipped, cut, short };
 }
 
 // The turn list for a session (cached until its files change).
@@ -1056,26 +1062,28 @@ function exportPlan(q) {
   // Picked the other way round (last before first): swap, so the range still means what was meant.
   if (a > b || (a === b && fromN > toN)) { [a, b] = [b, a]; [fromN, toN] = [toN, fromN]; }
   const run = q.run ? PKG.cleanTag(q.run) : null;
+  const untagged = !run && q.untagged;   // only the turns with no run tag (design review F4)
 
   const parts = [];
   const runs = Object.create(null);
+  let untaggedCount = 0;
   let count = 0;
   let bytes = 0;
   for (let k = a; k <= b; k++) {
     const sess = list[k];
     const items = indexSession(sess).filter(i => (k !== a || i.n >= fromN) && (k !== b || i.n <= toN));
-    for (const i of items) if (i.run) runs[i.run] = (runs[i.run] || 0) + 1;
-    const chosen = run ? items.filter(i => i.run === run) : items;
+    for (const i of items) { if (i.run) runs[i.run] = (runs[i.run] || 0) + 1; else untaggedCount++; }
+    const chosen = run ? items.filter(i => i.run === run) : untagged ? items.filter(i => !i.run) : items;
     if (!chosen.length) continue;
     parts.push({ s: sess, items: chosen });
     count += chosen.length;
     for (const i of chosen) bytes += i.at ? i.at[1] - i.at[0] : 4096;
   }
-  if (!count) return { problem: run ? `no turns with run tag ${run} in that range` : 'no turns in that range' };
+  if (!count) return { problem: run ? `no turns with run tag ${run} in that range` : untagged ? 'every turn in that range has a run tag' : 'no turns in that range' };
   const first = parts[0];
   const last = parts[parts.length - 1];
   return {
-    parts, count, bytes, run, runs,
+    parts, count, bytes, run, runs, untagged, untaggedCount,
     from: { session: first.s.name, n: first.items[0].n },
     to: { session: last.s.name, n: last.items[last.items.length - 1].n },
   };
@@ -1093,7 +1101,9 @@ function exportQuery(url) {
     fromN: num('fromN'),
     toN: num('toN'),
     run: String(url.searchParams.get('run') || '').slice(0, 80),
+    untagged: url.searchParams.get('untagged') === '1',
     labels: url.searchParams.get('labels') !== '0',
+    note: String(url.searchParams.get('note') || '').slice(0, PKG.LIMITS.senderNoteChars),
   };
 }
 
@@ -1139,7 +1149,7 @@ function piecesFor(plan, folders) {
 
 // Stream the package: the header line, then one line per turn. Waits whenever the browser is
 // slower than the disk, so a large range never sits in memory.
-async function sendPackage(res, plan, labels, demo) {
+async function sendPackage(res, plan, labels, demo, note) {
   const sessions = [];
   const index = new Map();
   for (const { s: sess, items } of plan.parts) {
@@ -1148,8 +1158,10 @@ async function sendPackage(res, plan, labels, demo) {
   }
   const header = PKG.makeHeader({
     tool: TOOL, version: VERSION, made: new Date().toISOString(),
-    from: plan.from, to: plan.to, run: plan.run, count: plan.count, sessions,
+    from: plan.from, to: plan.to, run: plan.run, untagged: plan.untagged, count: plan.count, sessions,
     pieces: labels ? piecesFor(plan, demo ? DEMO : settings) : [],
+    senderNote: note || '',
+    runTagPattern: settings.runTag ? settings.runTag.source : '',
   });
   const name = PKG.packageFileName(plan.from, plan.to, plan.run);
   res.writeHead(200, {
@@ -1165,7 +1177,7 @@ async function sendPackage(res, plan, labels, demo) {
       if (res.destroyed) return;   // the person cancelled the download
       let rec;
       try { rec = readRecord(sess, item); } catch (_) { continue; }   // a line that went bad meanwhile
-      const wait = write(JSON.stringify({ s, n: item.n, rec: PKG.withoutSecrets(rec) }));
+      const wait = write(JSON.stringify({ s, n: item.n, ...(item.run ? { run: item.run } : {}), rec: PKG.withoutSecrets(rec) }));
       if (wait) await wait;
     }
   }
@@ -1295,7 +1307,8 @@ function sessionView(s) {
     runTags: { on: !!settings.runTag, problem: settings.runTagProblem || null, runs },
     // A received package: who made it, the range it holds and the sessions its turns came from.
     package: pkg ? {
-      problem: pkg.problem, skipped: pkg.skipped, cut: pkg.cut ? PKG.LIMITS.turns : 0,
+      problem: pkg.problem, skipped: pkg.skipped, cut: pkg.cut ? PKG.LIMITS.turns : 0, short: pkg.short || null,
+      senderNote: pkg.header ? pkg.header.senderNote : '',
       made: pkg.header ? pkg.header.made : null,
       range: pkg.header ? pkg.header.range : null,
       pieces: pkg.header ? pkg.header.pieces.length : 0,
@@ -1415,6 +1428,7 @@ function handleRequest(req, res) {
       if (plan.problem) return send(res, 200, { problem: plan.problem });
       return send(res, 200, {
         count: plan.count, bytes: plan.bytes, from: plan.from, to: plan.to, run: plan.run, runs: plan.runs,
+        untagged: plan.untagged, untaggedCount: plan.untaggedCount,
         sessions: plan.parts.map(p => ({ name: p.s.name, count: p.items.length })),
       });
     }
@@ -1424,7 +1438,7 @@ function handleRequest(req, res) {
       const plan = exportPlan(q);
       if (plan.problem) return sendProblem(res, 400, 'PA-EXPORT-RANGE', plan.problem);
       const demo = !!plan.parts[0].s.demo;
-      sendPackage(res, plan, q.labels, demo).catch(e => {
+      sendPackage(res, plan, q.labels, demo, q.note).catch(e => {
         diag.note('PA-EXPORT-FAILED', e.name);
         if (!res.headersSent) send(res, 500, { error: `could not save the package (${e.name})`, code: 'PA-EXPORT-FAILED' });
         else res.destroy();

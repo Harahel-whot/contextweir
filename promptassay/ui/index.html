@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
+<!-- PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
      Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
      Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir -->
 <html lang="en">
@@ -95,6 +95,8 @@
     </div>
     <label class="inline"><input type="checkbox" id="exLabels" checked> Include the lorebook entries and card fields
       these turns used, so the reader sees the same labels without your files</label>
+    <label class="exnote">A note for whoever opens it (optional): what happened, where to look
+      <textarea id="exNote" rows="3" maxlength="2000" placeholder="e.g. the narrator lost track of my sounding-book around turn 40"></textarea></label>
     <p id="exPlan" class="explan" aria-live="polite"></p>
     <div class="buttons">
       <a id="exSave" class="button primary" href="#" download>Save the package</a>

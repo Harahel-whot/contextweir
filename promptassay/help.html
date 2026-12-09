@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
+<!-- PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
      Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
      Licence: CC BY 4.0 (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir -->
 <html lang="en">
@@ -25,7 +25,7 @@
 <body>
 <main>
 <h1>PromptAssay help</h1>
-<p class="muted">The reader. Version 0.5.0.0 (prototype), built 9 Dec 2026. This file is also in the PromptAssay folder as <code>help.html</code>.</p>
+<p class="muted">The reader. Version 0.5.0.1 (prototype), built 9 Dec 2026. This file is also in the PromptAssay folder as <code>help.html</code>.</p>
 <nav><a href="#what">What it does</a><a href="#start">Start and stop</a><a href="#demo">Demo</a><a href="#reading">Reading a request</a><a href="#pieces">Exact text</a><a href="#keys">Keys</a><a href="#versions">Versions</a><a href="#warnings">Warnings</a><a href="#thanks">Thank-you note</a><a href="#settings">Settings</a><a href="#privacy">Privacy</a><a href="#trouble">Problems</a><a href="#codes">Error codes</a><a href="#report">Diagnostic report</a></nav>
 
 <h2 id="what">What it does</h2>
@@ -88,19 +88,20 @@
 <h2 id="runs">Run tags: telling chats apart</h2>
 <p>When two people play on one model, or two test runs go at once, their turns land in the same ContextWeir session. A card or script can mark its prompts with a short <b>run tag</b>, by default written like this anywhere in the prompt (best on its own line at the start of the first system message):</p>
 <pre>[[run:20261209-111012-417]]</pre>
-<p>Any letters, digits, <code>.</code> <code>_</code> <code>-</code>, up to 40 characters. A tag made from the clock when the chat starts (date, time, a few random digits) never repeats. PromptAssay finds the tag as it reads each request, older logs included. When a session's turns carry tags, an <b>all runs</b> filter appears in the header: pick a run to see only its turns. Each request's facts line says its run. The tag stays in the prompt, so the model sees it; a few characters, and harmless.</p>
+<p>Any letters, digits, <code>.</code> <code>_</code> <code>-</code>, up to 40 characters. A tag made from the clock when the chat starts (date, time, a few random digits) never repeats. PromptAssay finds the tag as it reads each request, older logs included. When a session's turns carry tags, an <b>all runs</b> filter appears in the header: pick a run to see only its turns, or <b>(no run tag)</b> to find the requests that carry none (useful when every chat should be tagged). Each request's facts line says its run. The tag stays in the prompt, so the model sees it; a few characters, and harmless.</p>
 <p>Your own cards can use a different form: set <code>runTagPattern</code> in settings.json (see Settings). It must have one simple shape, so a search can never take long (<a href="#PA-RUN-PATTERN">PA-RUN-PATTERN</a>).</p>
 
 <h2 id="packages">Packages: sharing a range of turns</h2>
 <p><b>Package</b> (or <code>P</code>) saves a range of turns as one file to send to someone, for example a tester sending their game to the person who made it.</p>
 <ul>
   <li><b>First turn</b> and <b>Last turn</b>: a session and a turn number each. Everything between them goes in, across every session in between (ContextWeir starts a new session at each Start or Restart). <b>the request on show</b> fills in the one you are looking at; <b>its first</b> / <b>its last</b> the ends of that session.</li>
-  <li><b>Run</b>: only the turns with one run tag, if the turns carry tags.</li>
+  <li><b>Run</b>: only the turns with one run tag, or only those with none, if the turns carry tags.</li>
+  <li><b>A note</b> (optional): a few lines for whoever opens it, such as what went wrong and where to look. It travels in the file and shows under the package's line.</li>
   <li><b>Include the lorebook entries and card fields these turns used</b> (on by default): the file then carries the text of those pieces, so whoever opens it sees the same labels without your files. Only pieces that appear in the turns go in, not your whole library.</li>
 </ul>
 <p>The window says how many turns from how many sessions, and about how large. <b>Save the package</b> saves a <code>.pa-package.jsonl</code> file through your browser, like any download. <b>The file holds the full prompts and replies of those turns</b>, as they were sent: everything typed, everything in your card and lorebook that went into them. Look before you send it.</p>
 <h3>Opening a package you were sent</h3>
-<p>Put the file in PromptAssay's <code>imports</code> folder (inside the <code>promptassay</code> folder; <code>importDir</code> in settings.json moves it). It appears in the session list as <b>imported: …</b>. Its turns are numbered 1, 2, 3… in the package; each says where it came from (<b>from session_… #12</b>). The line under the header says who made it, the range, and each session's versions. Labels come from the pieces in the package. A package is read as untrusted: anything odd in it is cleaned or skipped, a turn larger than 8 MB is skipped, and at most 50,000 turns are read (<a href="#PA-PACKAGE-BAD">PA-PACKAGE-BAD</a>). PromptAssay never changes the file. A request field whose name looks like a secret (<code>api_key</code>, <code>token</code>…) is left out when you save a package.</p>
+<p>Put the file in PromptAssay's <code>imports</code> folder (inside the <code>promptassay</code> folder; <code>importDir</code> in settings.json moves it). It appears in the session list as <b>imported: …</b>. Its turns are numbered 1, 2, 3… in the package; each says where it came from (<b>from session_… #12</b>). The line under the header says who made it, the range, and each session's versions. Labels come from the pieces in the package, and run tags are the ones the sender's PromptAssay found. If the file arrived cut short, the line says so ("looks cut short: 120 of 400 turns"): ask for it again. A package is read as untrusted: anything odd in it is cleaned or skipped, a turn larger than 8 MB is skipped, and at most 50,000 turns are read (<a href="#PA-PACKAGE-BAD">PA-PACKAGE-BAD</a>). PromptAssay never changes the file. A request field whose name looks like a secret (<code>api_key</code>, <code>token</code>…) is left out when you save a package.</p>
 
 <h2 id="keys">Moving around and keyboard shortcuts</h2>
 <p><b>◀ Previous</b> and <b>Next ▶</b> at the top of each request step through the requests, within whatever filters are on. Click any mark on the timeline to jump to that request; the timeline scrolls sideways to keep the current one in view.</p>

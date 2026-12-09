@@ -1,4 +1,4 @@
-// PromptAssay 0.5.0.0, built 9 Dec 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
@@ -130,6 +130,7 @@ async function loadSessions() {
 }
 
 let sessionList = [];   // the last session list from PromptAssay (the Package window uses it)
+const NO_RUN = ' none';   // the run filter's "(no run tag)": no tag can hold a space
 
 // How a session reads in a list: its start in local time, or what it is.
 function sessionText(s) {
@@ -185,8 +186,11 @@ function showStats() {
   runFilter.textContent = '';
   runFilter.append(el('option', { value: '', text: 'all runs' }));
   for (const [tag, count] of Object.entries(runs).sort()) runFilter.append(el('option', { value: tag, text: `run ${tag} (${count})` }));
+  // The turns with no tag: the ones worth finding when every chat should carry one.
+  const untagged = session.items.filter(i => !i.run).length;
+  if (untagged && Object.keys(runs).length) runFilter.append(el('option', { value: NO_RUN, text: `(no run tag) (${untagged})` }));
   runFilter.hidden = !Object.keys(runs).length;
-  runFilter.value = keepRun in runs ? keepRun : '';
+  runFilter.value = keepRun in runs || (keepRun === NO_RUN && untagged) ? keepRun : '';
   showVersions();
 }
 
@@ -251,7 +255,9 @@ function packageLine(p) {
   box.append(`made ${made} with ${p.made ? p.made.tool + ' ' + p.made.version : '?'}`
     + `${p.range && p.range.run ? ` · run ${p.range.run}` : ''} · ${p.pieces} labelling pieces · from ${from}`
     + (p.skipped ? ` · ${p.skipped} unreadable turn(s) skipped` : '')
-    + (p.cut ? ` · only the first ${p.cut} turns read` : ''));
+    + (p.cut ? ` · only the first ${p.cut} turns read` : '')
+    + (p.short ? ` · LOOKS CUT SHORT: ${p.short.got} of ${p.short.expected} turns (ask for it again)` : ''));
+  if (p.senderNote) box.append(el('br'), el('span', { class: 'muted', text: 'Sender\'s note: ' }), el('span', { text: p.senderNote }));
   return box;
 }
 
@@ -322,7 +328,7 @@ function visibleItems() {
     (!flaggedOnly || item.flags.length)
     && (!rule || item.flags.some(f => f.name === rule))
     && (!kind || item.kind === kind)
-    && (!run || item.run === run));
+    && (!run || (run === NO_RUN ? !item.run : item.run === run)));
 }
 
 const KIND_NOTE = { summary: ' (Summarize)', script: ' (script request)' };
@@ -767,7 +773,9 @@ function exportQuery() {
   const q = new URLSearchParams({ from: $('#exFromS').value, to: $('#exToS').value });
   if ($('#exFromN').value) q.set('fromN', String(Math.max(1, Math.floor(Number($('#exFromN').value)))));
   if ($('#exToN').value) q.set('toN', String(Math.max(1, Math.floor(Number($('#exToN').value)))));
-  if ($('#exRun').value) q.set('run', $('#exRun').value);
+  if ($('#exRun').value === NO_RUN) q.set('untagged', '1');
+  else if ($('#exRun').value) q.set('run', $('#exRun').value);
+  if ($('#exNote').value.trim()) q.set('note', $('#exNote').value.trim().slice(0, 2000));
   if (!$('#exLabels').checked) q.set('labels', '0');
   return q;
 }
@@ -798,13 +806,15 @@ function replan() {
     runSel.textContent = '';
     runSel.append(el('option', { value: '', text: runs.length ? 'every run' : 'every turn (no run tags found)' }));
     for (const [tag, count] of runs) runSel.append(el('option', { value: tag, text: `${tag} (${count})` }));
-    if (keep && !runs.some(([t]) => t === keep)) runSel.append(el('option', { value: keep, text: keep }));
+    if (runs.length && plan.untaggedCount) runSel.append(el('option', { value: NO_RUN, text: `(no run tag) (${plan.untaggedCount})` }));
+    if (keep && keep !== NO_RUN && !runs.some(([t]) => t === keep)) runSel.append(el('option', { value: keep, text: keep }));
+    if (keep === NO_RUN && !(runs.length && plan.untaggedCount)) runSel.append(el('option', { value: NO_RUN, text: '(no run tag)' }));
     runSel.value = keep;
 
     const mb = plan.bytes / (1024 * 1024);
     box.classList.remove('problem');
     box.textContent = `${plan.count} turn${plan.count === 1 ? '' : 's'} from ${plan.sessions.length} session${plan.sessions.length === 1 ? '' : 's'}`
-      + ` (#${plan.from.n} to #${plan.to.n}${plan.run ? ', run ' + plan.run : ''}), about ${mb < 0.1 ? '0.1' : mb.toFixed(1)} MB.`;
+      + ` (#${plan.from.n} to #${plan.to.n}${plan.run ? ', run ' + plan.run : plan.untagged ? ', no run tag' : ''}), about ${mb < 0.1 ? '0.1' : mb.toFixed(1)} MB.`;
     save.classList.remove('off');
     save.removeAttribute('aria-disabled');
     save.href = '/api/export?' + exportQuery().toString();
@@ -846,6 +856,7 @@ function openExport() {
 $('#exportBtn').addEventListener('click', openExport);
 $('#exClose').addEventListener('click', () => $('#exportDialog').close());
 for (const id of ['#exFromS', '#exToS', '#exRun', '#exLabels']) $(id).addEventListener('change', replan);
+$('#exNote').addEventListener('input', replan);
 for (const id of ['#exFromN', '#exToN']) $(id).addEventListener('input', replan);
 $('#exFromHere').addEventListener('click', () => {
   if (currentN == null || session.kind === 'package') return;

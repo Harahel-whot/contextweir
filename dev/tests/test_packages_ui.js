@@ -61,6 +61,7 @@ function makeSession(name, tags) {
     ok(listed === Math.floor(n1 / 2), 'picking a run narrows the turn list', listed);
     ok(await waitJs(`/run\\s*beta/.test(document.querySelector('.facts') ? document.querySelector('.facts').textContent : '')`), 'the request on show says its run');
     await js(`const f = document.querySelector('#runFilter'); f.value = ''; f.dispatchEvent(new Event('change'));`);
+    ok(!(await js(`return [...document.querySelectorAll('#runFilter option')].some(o => o.value === ' none')`)), 'no "(no run tag)" choice when every turn has a tag');
     await js(`document.querySelectorAll('#turns > *')[5].click();`);   // the list shows the newest first
     await H.sleep(300);
     const onShow = await js(`return currentN`);
@@ -75,6 +76,12 @@ function makeSession(name, tags) {
     ok(await waitJs(`/from 2 sessions/.test(document.querySelector('#exPlan').textContent)`), 'a last turn in the next session: the range spans both', await js(`return document.querySelector('#exPlan').textContent`));
     await js(`const s = document.querySelector('#exRun'); s.value = 'alpha'; s.dispatchEvent(new Event('change'));`);
     ok(await waitJs(`/run alpha/.test(document.querySelector('#exPlan').textContent)`), 'narrowed to one run', await js(`return document.querySelector('#exPlan').textContent`));
+    ok(await js(`return [...document.querySelectorAll('#exRun option')].some(o => o.value === ' none' && /no run tag/.test(o.textContent))`), 'the Package window offers "(no run tag)" when the range has untagged turns');
+    await js(`const s = document.querySelector('#exRun'); s.value = ' none'; s.dispatchEvent(new Event('change'));`);
+    ok(await waitJs(`/no run tag/.test(document.querySelector('#exPlan').textContent) && /untagged=1/.test(document.querySelector('#exSave').getAttribute('href'))`), 'picking it narrows the package to untagged turns');
+    await js(`const t = document.querySelector('#exNote'); t.value = 'look at turn 3'; t.dispatchEvent(new Event('input'));`);
+    ok(await waitJs(`/note=look/.test(document.querySelector('#exSave').getAttribute('href'))`), 'the sender\'s note goes with the package');
+    await js(`const t = document.querySelector('#exNote'); t.value = ''; t.dispatchEvent(new Event('input'));`);
     await js(`const s = document.querySelector('#exRun'); s.value = ''; s.dispatchEvent(new Event('change'));`);
     await waitJs(`!/run alpha/.test(document.querySelector('#exPlan').textContent)`);
     await H.sleep(400);
@@ -96,6 +103,7 @@ function makeSession(name, tags) {
     ok(await waitJs(`/Imported package/.test(document.querySelector('#versions').textContent)`), 'it opens with its package line', await js(`return document.querySelector('#versions').textContent.slice(0, 160)`));
     ok(await waitJs(`/from\\s*session_2026-03-0/.test(document.querySelector('.facts') ? document.querySelector('.facts').textContent : '')`), 'each turn says where it came from');
     ok(await js(`return /from the package/.test(document.querySelector('.facts').textContent)`), 'and that its labels come from the package');
+    ok(await js(`return !/Sender's note/.test(document.querySelector('#versions').textContent)`), 'no note line when the sender wrote none');
     await H.sleep(300);
     await b.shot(path.join(W, 'imported.png'));
     ok(b.problems.length === 0, 'no script errors on the page', b.problems.join(' | ').slice(0, 200));

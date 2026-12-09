@@ -10,7 +10,7 @@ import json, os, re, sys
 ROOT = sys.argv[1]
 BUILT = {'contextweir': '25 Nov 2026', 'promptassay': '9 Dec 2026'}
 NEWEST = '9 Dec 2026'   # the later of the two, for files shared by both
-VER = {'contextweir': '0.6.0.0', 'promptassay': '0.5.0.0'}
+VER = {'contextweir': '0.6.0.0', 'promptassay': '0.5.0.1'}
 NAME = {'contextweir': 'ContextWeir', 'promptassay': 'PromptAssay'}
 DIRECTOR = 'Harahel-Whot'
 MODEL = 'Claude Opus 5.5 (Anthropic)'
