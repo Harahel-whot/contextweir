@@ -303,6 +303,38 @@ function makeSession(name, tags, summaryExtra = {}) {
   const own1b = (await get(port, '/api/session?id=' + enc('import:' + fileName))).json;
   ok(back1.sections && own1b.items.length > 0, 'switching between a compressed and a plain package still reads both');
 
+  // --- security review E (9 Dec), replayed -------------------------------------------------------
+  const e1Dir = path.join(W, 'logs', 'session_2026-03-06T10-00-00-000Z');
+  fs.mkdirSync(e1Dir, { recursive: true });
+  fs.writeFileSync(path.join(e1Dir, 'records.jsonl'), JSON.stringify({ n: 1, endpoint: '/v1beta/models/x:generateContent?key=AIzaSECRET1',
+    request: { messages: [{ role: 'user', content: 'hi' }], token: 'SECRET2', hf_token: 'SECRET3', 'x-goog-api-key': 'SECRET4',
+      extra_body: { api_key: 'SECRET5', top_k: 40 }, headers: { Authorization: 'SECRET6' }, api_keys: ['SECRET7'], max_tokens: 250, ban_eos_token: true },
+    reply: 'ok' }) + '\n');
+  const e1 = await get(port, `/api/export?compress=0&from=${enc(id('session_2026-03-06T10-00-00-000Z'))}`);
+  ok(!/SECRET\d/.test(e1.body), 'E1: no secret leaves: query string, bare token, hf_token, x-goog-api-key, nested and plural keys', (e1.body.match(/SECRET\d/g) || []).join(','));
+  const e1rec = JSON.parse(e1.body.split('\n')[1]).rec;
+  ok(e1rec.request.max_tokens === 250 && e1rec.request.ban_eos_token === true && e1rec.request.extra_body.top_k === 40 && e1rec.endpoint === '/v1beta/models/x:generateContent', 'E1: settings and the address path stay');
+  write('badrun.pa-package.jsonl', [JSON.stringify({ format: 'promptassay-package', version: 1, sessions: [{ name: 's' }], senderNote: 'a‮b' }),
+    '{"s":0,"run":{"toString":1},"rec":{"time":{"toString":1},"request":{"messages":[{"role":"user","content":"x"}]}}}',
+    '{"s":0,"rec":{"request":{"messages":[{"role":"user","content":"y"}]}}}'].join('\n') + '\n');
+  const br = await get(port, '/api/session?id=' + enc('import:badrun.pa-package.jsonl'));
+  ok(br.status === 200 && br.json.items.length === 2 && br.json.items[0].run === null, 'E2: an object where a run tag or time should be is ignored, not a crash', br.status);
+  ok(br.json.package.senderNote === 'ab', 'E7: bidi controls are taken out of received text');
+  // E3: two compressed packages in turn are each unpacked once.
+  const p2 = packedBuf;
+  fs.writeFileSync(path.join(W, 'imports', 'second.pa-package.jsonl.br'), p2);
+  for (const nm of [packedName, 'second.pa-package.jsonl.br']) await get(port, '/api/session?id=' + enc('import:' + nm));
+  let t3 = Date.now();
+  for (let i = 0; i < 6; i++) await get(port, `/api/record?id=${enc('import:' + (i % 2 ? packedName : 'second.pa-package.jsonl.br'))}&n=2`);
+  ok(Date.now() - t3 < 3000, 'E3: switching between two compressed packages does not unpack each time', `${Date.now() - t3} ms for 6`);
+  // E5: a cancelled compressed download leaves the server answering.
+  await new Promise(resolve => {
+    const r = require('http').get({ host: '127.0.0.1', port, path: '/api/export?' + cq, headers: { host: `127.0.0.1:${port}` } }, res => { res.once('data', () => { r.destroy(); resolve(); }); });
+    r.on('error', () => resolve());
+  });
+  await H.sleep(300);
+  ok((await get(port, '/api/about')).status === 200, 'E5: after a cancelled download the server still answers');
+
   // --- nothing new can be posted or reached from elsewhere ------------------------------
   const post = await H.request({ port, method: 'POST', pathName: '/api/export?compress=0&' + q, body: { a: 1 }, headers: { origin: `http://127.0.0.1:${port}` } });
   ok(post.status === 405, 'POST to the export address is refused (read-only)', post.status);

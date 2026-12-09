@@ -256,7 +256,7 @@ function packageLine(p) {
     + `${p.range && p.range.run ? ` · run ${p.range.run}` : ''} · ${p.pieces} labelling pieces · from ${from}`
     + (p.skipped ? ` · ${p.skipped} unreadable turn(s) skipped` : '')
     + (p.cut ? ` · only the first ${p.cut} turns read` : '')
-    + (p.short ? ` · LOOKS CUT SHORT: ${p.short.got} of ${p.short.expected} turns (ask for it again)` : ''));
+    + (p.short ? ` · MAY BE CUT SHORT: ${p.short.got} turns, the header says ${p.short.expected} (ask for it again)` : ''));
   if (p.senderNote) box.append(el('br'), el('span', { class: 'muted', text: 'Sender\'s note: ' }), el('span', { text: p.senderNote }));
   return box;
 }

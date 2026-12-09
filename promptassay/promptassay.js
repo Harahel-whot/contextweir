@@ -426,17 +426,20 @@ function eachLine(buf, each) {
   }
 }
 
-// A package's bytes: read from the file, or unpacked once if it is compressed. Only the most recent
-// unpacked package is kept in memory (a real term unpacks to tens of MB; at most 512 MB).
-let unpacked = { id: null, signature: null, buf: null };
+// A package's bytes: read from the file, or unpacked once if it is compressed. The two most recently
+// used unpacked packages are kept in memory, so switching between two does not unpack each time
+// (review E3); a real term unpacks to tens of MB, and the cap is 512 MB each.
+let unpacked = [];   // [{ id, signature, buf }], most recent first, at most two
 function packageBytes(s) {
   if (!s.compressed) return fs.readFileSync(s.file);
   const st = fs.statSync(s.file);
+  if (st.size > PKG.LIMITS.compressedBytes) throw new Error('larger than 64 MB');   // checked again: it may have changed since listing
   const signature = `${st.size}:${st.mtimeMs}`;
-  if (unpacked.id === s.id && unpacked.signature === signature) return unpacked.buf;
-  unpacked = { id: null, signature: null, buf: null };   // let go of the last one before unpacking the next
+  const hit = unpacked.find(u => u.id === s.id && u.signature === signature);
+  if (hit) { unpacked = [hit, ...unpacked.filter(u => u !== hit)]; return hit.buf; }
+  unpacked = unpacked.filter(u => u.id !== s.id).slice(0, 1);   // room for the new one before unpacking it
   const buf = PKG.unpack(fs.readFileSync(s.file));
-  unpacked = { id: s.id, signature, buf };
+  unpacked = [{ id: s.id, signature, buf }, ...unpacked];
   return buf;
 }
 
@@ -463,7 +466,8 @@ function indexPackage(s, ctx) {
     }
     if (items.length >= PKG.LIMITS.turns) { cut = true; return false; }
     if (end - start > PKG.LIMITS.lineBytes) { skipped++; return true; }
-    const t = PKG.readTurnLine(line(), header.sessions.length);
+    let t = null;
+    try { t = PKG.readTurnLine(line(), header.sessions.length); } catch (_) { t = null; }   // one odd line never sinks the package
     if (!t) { skipped++; return true; }
     const seq = items.length + 1;
     const from = header.sessions[t.s];
@@ -1206,7 +1210,11 @@ async function sendPackage(res, plan, labels, demo, note, compress) {
     res.on('close', () => { if (!sink.writableEnded) sink.destroy(); });
     sink.pipe(res);
   }
-  const write = line => (sink.write(line + '\n') ? null : new Promise(r => sink.once('drain', r)));
+  // Waits for room, or stops waiting when the download is cancelled or fails (review E5).
+  const write = line => (sink.write(line + '\n') ? null : new Promise(r => {
+    const done = () => { sink.off('drain', done); sink.off('close', done); sink.off('error', done); res.off('close', done); r(); };
+    sink.once('drain', done); sink.once('close', done); sink.once('error', done); res.once('close', done);
+  }));
   await write(JSON.stringify(header));
   for (const { s: sess, items } of plan.parts) {
     const s = index.get(sess.id);

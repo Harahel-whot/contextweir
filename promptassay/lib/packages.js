@@ -129,7 +129,8 @@ function compileRunPattern(source) {
 
 // Keep a found tag printable and short.
 function cleanTag(t) {
-  const s = String(t || '').replace(/[^\x21-\x7e]/g, '').slice(0, LIMITS.tagChars);
+  if (typeof t !== 'string' && typeof t !== 'number') return null;   // an object from a package is never a tag
+  const s = String(t).replace(/[^\x21-\x7e]/g, '').slice(0, LIMITS.tagChars);
   return s || null;
 }
 
@@ -173,7 +174,10 @@ function makeHeader({ tool, version, made, from, to, run, untagged, sessions, pi
 // Packages: reading (untrusted input)
 // ----------------------------------------------------------------------------
 
-const str = (v, n) => (typeof v === 'string' ? v : v == null ? '' : String(v)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, n);
+// Text from a package: strings, numbers and true/false only (an object could carry its own toString),
+// without control characters or the bidi controls that reorder how text is shown (review E7).
+const str = (v, n) => (typeof v === 'string' ? v : (typeof v === 'number' || typeof v === 'boolean') ? String(v) : '')
+  .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, n);
 const int = v => (Number.isInteger(v) && v >= 0 && v < 1e9 ? v : null);
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -296,29 +300,39 @@ function cleanRecord(rec) {
 
 // A record on its way out in a package: the same record, without any request field whose name looks
 // like a secret (a backend that takes its key in the body, not a header). Old logger records too.
-// Names that ARE secrets, matched whole (security review D's filter matched any name containing
-// "token", which also took max_tokens and its family: design review F1). A name is split into words
-// at _ - . and at a lower-to-upper change (apiKey), then judged.
+// A name is split into words at _ - . and at a lower-to-upper change (apiKey -> api key). It is a
+// secret when ANY word is a secret word, unless the whole name is a known generation setting
+// (security review E1: matching only whole names let token, hf_token, x-goog-api-key, api_keys and
+// headers through; review D's substring match took max_tokens. Plural "tokens" is a count, not a
+// secret, so max_tokens and its family never match). Dropping a harmless field is the safe mistake.
+const SECRET_WORDS = new Set(['token', 'key', 'keys', 'apikey', 'apikeys', 'auth', 'authorization', 'password', 'passwd',
+  'passphrase', 'pass', 'pwd', 'secret', 'secrets', 'cookie', 'cookies', 'bearer', 'credential', 'credentials',
+  'header', 'headers', 'signature', 'jwt', 'session']);
+const SETTING_NAMES = new Set(['ban_eos_token', 'add_bos_token', 'eos_token', 'bos_token', 'pad_token', 'eos_token_id',
+  'bos_token_id', 'pad_token_id', 'token_healing', 'stop_token', 'custom_token_bans', 'sort_key', 'cache_key',
+  'prompt_cache_key', 'sampler_key', 'keep_alive', 'n_keep', 'tokenizer', 'token_ids', 'token_count']);
 function isSecretName(name) {
   const words = String(name).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   if (!words.length) return false;
-  const joined = words.join('');
-  if (['key', 'apikey', 'authorization', 'auth', 'password', 'passwd', 'passphrase', 'secret', 'cookie', 'cookies',
-    'bearer', 'xapikey', 'credentials', 'credential'].includes(joined)) return true;
-  if (words.includes('secret') || words.includes('password') || words.includes('passwd') || words.includes('cookie')) return true;
-  const last = words[words.length - 1];
-  if (last === 'key' && words.length <= 3 && !['top', 'sort', 'cache', 'logit', 'stop', 'group'].includes(words[words.length - 2])) return true;
-  if (last === 'token' && words.length >= 2 && ['access', 'auth', 'api', 'bearer', 'refresh', 'session', 'id', 'oauth', 'csrf', 'x'].includes(words[words.length - 2])) return true;
-  return false;
+  if (SETTING_NAMES.has(words.join('_'))) return false;
+  return words.some(w => SECRET_WORDS.has(w));
+}
+
+// A copy without secret-named keys at any depth (a key can hide in extra_body or headers).
+function stripSecrets(v, depth = 0) {
+  if (depth > 32) return null;
+  if (Array.isArray(v)) return v.map(x => stripSecrets(x, depth + 1));
+  if (!isObj(v)) return v;
+  const out = {};
+  for (const [k, x] of Object.entries(v)) if (!isSecretName(k)) out[k] = stripSecrets(x, depth + 1);
+  return out;
 }
 const SECRET_NAME_RE = { test: isSecretName };
 function withoutSecrets(rec) {
-  if (!isObj(rec) || !isObj(rec.request)) return rec;
-  const request = {};
-  for (const [k, v] of Object.entries(rec.request)) if (!SECRET_NAME_RE.test(k)) request[k] = v;
-  const out = {};
-  for (const [k, v] of Object.entries(rec)) if (!SECRET_NAME_RE.test(k)) out[k] = v;
-  out.request = request;
+  if (!isObj(rec)) return rec;
+  const out = stripSecrets(rec);
+  // The address a request went to can carry a key in its query string (?key=...): keep the path only.
+  if (typeof out.endpoint === 'string') out.endpoint = out.endpoint.split(/[?#]/)[0];
   return out;
 }
 

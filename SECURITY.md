@@ -37,7 +37,10 @@ problem found was fixed, each with a test that replays it. No human security aud
 - **Packages (PromptAssay 0.5).** A package of turns is saved by your browser as a download;
   PromptAssay only streams it. It holds those turns' full prompts and replies, and the text of the
   lorebook entries and card fields they used (that can be switched off), but no folder paths or
-  settings; request fields whose names look like secrets (`api_key`, `token`...) are left out. A
+  settings. Fields whose names contain a secret word (`key`, `token`, `auth`, `password`, `secret`,
+  `cookie`, `headers`...) are left out at any depth, except known generation settings such as
+  `max_tokens` or `ban_eos_token`, and the query string of the request's address is cut off. This
+  works by name: a key written into a message's text is not found. A
   package you receive is read only from the imports folder (there is no upload; links there are not
   followed) and treated as untrusted: its header and every turn are rebuilt in a fixed shape,
   clipped and size-limited before use (8 MB a turn, 50,000 turns, 5,000 labelling pieces; a compressed
