@@ -1,4 +1,4 @@
-// PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.1.0, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
@@ -43,7 +43,11 @@ const PACKAGE_FORMAT = 'promptassay-package';
 const PACKAGE_VERSION = 1;
 const PACKAGE_SUFFIX = '.pa-package.jsonl';
 // A package file name PromptAssay will list: plain characters only, no folders.
-const PACKAGE_NAME_RE = /^[A-Za-z0-9 ._()+-]{1,160}\.pa-package\.jsonl$/;
+const PACKAGE_NAME_RE = /^[A-Za-z0-9 ._()+-]{1,160}\.pa-package\.jsonl(\.br)?$/;
+// A compressed package (since 0.5.1.0): the same JSON Lines, Brotli-compressed with a large window,
+// so each turn (which repeats most of the one before) costs almost nothing: about 160x smaller.
+const COMPRESSED_SUFFIX = '.br';
+const zlib = require('zlib');
 
 const LIMITS = {
   patternChars: 200,          // longest run tag pattern accepted
@@ -61,7 +65,31 @@ const LIMITS = {
   contentParts: 200,          // most text parts in one received message
   tagMax: 100,                // the largest {1,n} a run tag pattern may use
   senderNoteChars: 2000,      // the sender's note in the Package window
+  compressedBytes: 64 * 1024 * 1024,    // largest compressed package listed (a real term is a few MB)
+  unpackedBytes: 512 * 1024 * 1024,     // most a compressed package may unpack to (a guard against bombs)
 };
+
+// Brotli settings for saving: quality 5 and a 16 MB window (measured 9 Dec on a real 77.6 MB session:
+// 0.5 MB in 0.2 s; quality 9 gains little). The window must hold a whole turn, which repeats the last.
+function compressOptions(sizeHint) {
+  return { params: {
+    [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+    [zlib.constants.BROTLI_PARAM_LGWIN]: 24,
+    [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+    ...(Number.isFinite(sizeHint) && sizeHint > 0 ? { [zlib.constants.BROTLI_PARAM_SIZE_HINT]: Math.min(sizeHint, 2 ** 31 - 1) } : {}),
+  } };
+}
+
+// Unpack a received compressed package, never to more than cap bytes. Throws an Error in plain words.
+function unpack(buf, cap = LIMITS.unpackedBytes) {
+  try {
+    return zlib.brotliDecompressSync(buf, { maxOutputLength: cap });
+  } catch (e) {
+    if (e && (e.code === 'ERR_BUFFER_TOO_LARGE' || e.code === 'ERR_OUT_OF_RANGE' || /larger than|too large/i.test(e.message)))
+      throw new Error(`it unpacks to more than ${Math.round(cap / 1048576)} MB`);
+    throw new Error('the compressed file is damaged or not a package');
+  }
+}
 
 const DEFAULT_RUN_TAG_PATTERN = '\\[\\[run:([A-Za-z0-9._-]{1,40})\\]\\]';
 
@@ -121,10 +149,10 @@ function findRunTag(re, texts) {
 // ----------------------------------------------------------------------------
 
 // A file name for a package: the first and last session stamps and turn numbers.
-function packageFileName(from, to, run) {
+function packageFileName(from, to, run, compressed) {
   const stamp = name => String(name).replace(/^(session|run)_/, '').replace(/[^0-9TZ-]/g, '').slice(0, 24) || 'x';
   const tag = run ? '_run-' + String(run).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40) : '';
-  return `log_${stamp(from.session)}_n${from.n}_to_${stamp(to.session)}_n${to.n}${tag}${PACKAGE_SUFFIX}`;
+  return `log_${stamp(from.session)}_n${from.n}_to_${stamp(to.session)}_n${to.n}${tag}${PACKAGE_SUFFIX}${compressed ? COMPRESSED_SUFFIX : ''}`;
 }
 
 function makeHeader({ tool, version, made, from, to, run, untagged, sessions, pieces, count, senderNote, runTagPattern }) {
@@ -308,6 +336,7 @@ function readTurnLine(line, sessionCount) {
 }
 
 module.exports = {
-  PACKAGE_FORMAT, PACKAGE_VERSION, PACKAGE_SUFFIX, PACKAGE_NAME_RE, LIMITS, DEFAULT_RUN_TAG_PATTERN,
+  PACKAGE_FORMAT, PACKAGE_VERSION, PACKAGE_SUFFIX, COMPRESSED_SUFFIX, PACKAGE_NAME_RE, LIMITS, DEFAULT_RUN_TAG_PATTERN,
+  compressOptions, unpack,
   compileRunPattern, findRunTag, cleanTag, packageFileName, makeHeader, readHeader, readTurnLine, cleanRecord, withoutSecrets, isSecretName,
 };

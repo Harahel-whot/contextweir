@@ -245,7 +245,7 @@ const latestSession = logs => fs.readdirSync(logs).filter(n => n.startsWith('ses
   r = await H.request({ port: pa.port, pathName: '/api/thanks' });
   c.ok(r.json && r.json.show === true, 'PromptAssay: the note shows by default');
   const paAbout = (await H.request({ port: pa.port, pathName: '/api/about' })).json;
-  c.ok(paAbout.version === '0.5.0.1' && paAbout.links.github.endsWith('/contextweir'), 'PromptAssay is 0.5.0.1 with the links', paAbout.version);
+  c.ok(paAbout.version === '0.5.1.0' && paAbout.links.github.endsWith('/contextweir'), 'PromptAssay is 0.5.1.0 with the links', paAbout.version);
   const post = (headers, body = { show: false }, pathName = '/api/thanks') => H.request({ port: pa.port, method: 'POST', pathName, body, headers });
   r = await post({});
   c.ok(r.status === 403, 'PromptAssay: the write is refused without an Origin');

@@ -1,4 +1,4 @@
-// PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.1.0, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
@@ -777,6 +777,7 @@ function exportQuery() {
   else if ($('#exRun').value) q.set('run', $('#exRun').value);
   if ($('#exNote').value.trim()) q.set('note', $('#exNote').value.trim().slice(0, 2000));
   if (!$('#exLabels').checked) q.set('labels', '0');
+  if (!$('#exCompress').checked) q.set('compress', '0');
   return q;
 }
 
@@ -814,7 +815,8 @@ function replan() {
     const mb = plan.bytes / (1024 * 1024);
     box.classList.remove('problem');
     box.textContent = `${plan.count} turn${plan.count === 1 ? '' : 's'} from ${plan.sessions.length} session${plan.sessions.length === 1 ? '' : 's'}`
-      + ` (#${plan.from.n} to #${plan.to.n}${plan.run ? ', run ' + plan.run : plan.untagged ? ', no run tag' : ''}), about ${mb < 0.1 ? '0.1' : mb.toFixed(1)} MB.`;
+      + ` (#${plan.from.n} to #${plan.to.n}${plan.run ? ', run ' + plan.run : plan.untagged ? ', no run tag' : ''}), about ${mb < 0.1 ? '0.1' : mb.toFixed(1)} MB`
+      + ($('#exCompress').checked ? ' before compression (the saved file is usually far smaller).' : '.');
     save.classList.remove('off');
     save.removeAttribute('aria-disabled');
     save.href = '/api/export?' + exportQuery().toString();
@@ -855,7 +857,7 @@ function openExport() {
 
 $('#exportBtn').addEventListener('click', openExport);
 $('#exClose').addEventListener('click', () => $('#exportDialog').close());
-for (const id of ['#exFromS', '#exToS', '#exRun', '#exLabels']) $(id).addEventListener('change', replan);
+for (const id of ['#exFromS', '#exToS', '#exRun', '#exLabels', '#exCompress']) $(id).addEventListener('change', replan);
 $('#exNote').addEventListener('input', replan);
 for (const id of ['#exFromN', '#exToN']) $(id).addEventListener('input', replan);
 $('#exFromHere').addEventListener('click', () => {

@@ -1,4 +1,4 @@
-// PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.1.0, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
@@ -106,7 +106,7 @@ const CODES = {
   },
   'PA-PACKAGE-BAD': {
     title: 'A received package could not be read (in full)',
-    means: 'A file in the imports folder is not a PromptAssay package, is from a newer PromptAssay, is larger than 1 GB, has turn lines that could not be read or are larger than 8 MB (those are skipped), or holds more than 50,000 turns (the rest are not read).',
+    means: 'A file in the imports folder is not a PromptAssay package, is from a newer PromptAssay, is larger than 1 GB, has turn lines that could not be read or are larger than 8 MB (those are skipped), or holds more than 50,000 turns (the rest are not read). A compressed package (.br) is also refused when the file is larger than 64 MB, would unpack to more than 512 MB, or is damaged.',
     fix: 'Ask the sender to save the package again with PromptAssay 0.5 or newer, and check the file was not cut short while it was sent.',
   },
   'PA-EXPORT-RANGE': {

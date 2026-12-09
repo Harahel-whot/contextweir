@@ -57,14 +57,14 @@ async function waitFor(tool, re, ms = 5000) {
 }
 
 // Plain HTTP request to 127.0.0.1 with full control of headers.
-function request({ port, method = 'GET', pathName = '/', headers = {}, body }) {
+function request({ port, method = 'GET', pathName = '/', headers = {}, body, raw = false }) {
   const http = require('http');
   return new Promise(resolve => {
     const data = body === undefined ? '' : (typeof body === 'string' ? body : JSON.stringify(body));
     const h = { host: `127.0.0.1:${port}`, ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}), ...headers };
     const r = http.request({ host: '127.0.0.1', port, method, path: pathName, headers: h }, res => {
       const c = []; res.on('data', x => c.push(x));
-      res.on('end', () => { const b = Buffer.concat(c).toString('utf8'); let json = null; try { json = JSON.parse(b); } catch (_) { } resolve({ status: res.statusCode, body: b, json, headers: res.headers }); });
+      res.on('end', () => { if (raw) return resolve({ status: res.statusCode, body: Buffer.concat(c), json: null, headers: res.headers }); const b = Buffer.concat(c).toString('utf8'); let json = null; try { json = JSON.parse(b); } catch (_) { } resolve({ status: res.statusCode, body: b, json, headers: res.headers }); });
     });
     r.on('error', e => resolve({ status: 0, body: e.message, json: null, headers: {} }));
     r.end(data);

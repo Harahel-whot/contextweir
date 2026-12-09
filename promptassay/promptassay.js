@@ -1,4 +1,4 @@
-// PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
+// PromptAssay 0.5.1.0, built 9 Dec 2026. Part of the Wellspring tools.
 // Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
 // Licence: MIT (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir
 
@@ -54,11 +54,12 @@
 
 const http = require('http');
 const fs = require('fs');
+const zlib = require('zlib');
 const path = require('path');
 const crypto = require('crypto');
 
 const TOOL = 'PromptAssay';
-const VERSION = '0.5.0.1';
+const VERSION = '0.5.1.0';
 const BUILT = '9 Dec 2026';   // the date this version's code last changed; shown beside the version
 
 // Error codes and the diagnostic report (lib/diagnostics.js, lib/error_codes.js). The console is
@@ -84,7 +85,7 @@ const ABOUT = {
   ],
   testedWith: ['SillyTavern 1.19.0 (chat completion)'],
   needs: 'Node.js 18 or newer; Edge, Chrome or Chromium for the app window (any browser works as a tab)',
-  writtenBy: [{ versions: '0.1 to 0.5.0.1', by: 'Claude Opus 5.5 (Anthropic)' }],
+  writtenBy: [{ versions: '0.1 to 0.5.1.0', by: 'Claude Opus 5.5 (Anthropic)' }],
   directedBy: 'Harahel-Whot',
   credit: 'Design and direction by Harahel-Whot; code, docs and testing written with Claude (Anthropic).',
   licence: 'MIT for the code, CC BY 4.0 for the help, docs and icons: free to use, change and share, '
@@ -227,8 +228,10 @@ function listSessions() {
       try {
         const st = fs.lstatSync(path.join(settings.importDir, name));   // lstat: a link is not followed
         if (!st.isFile()) continue;
-        if (st.size > PKG.LIMITS.fileBytes) { diag.note('PA-PACKAGE-BAD', `${name}: larger than 1 GB`); continue; }
-        found.push({ id: `import:${name}`, src: 'import', name, kind: 'package', imported: true, file: path.join(settings.importDir, name), mtime: st.mtimeMs });
+        const compressed = name.endsWith(PKG.COMPRESSED_SUFFIX);
+        const most = compressed ? PKG.LIMITS.compressedBytes : PKG.LIMITS.fileBytes;
+        if (st.size > most) { diag.note('PA-PACKAGE-BAD', `${name}: larger than ${Math.round(most / 1048576)} MB`); continue; }
+        found.push({ id: `import:${name}`, src: 'import', name, kind: 'package', imported: true, compressed, file: path.join(settings.importDir, name), mtime: st.mtimeMs });
       } catch (_) { /* gone meanwhile */ }
     }
     found.sort((a, b) => b.mtime - a.mtime);
@@ -423,14 +426,32 @@ function eachLine(buf, each) {
   }
 }
 
+// A package's bytes: read from the file, or unpacked once if it is compressed. Only the most recent
+// unpacked package is kept in memory (a real term unpacks to tens of MB; at most 512 MB).
+let unpacked = { id: null, signature: null, buf: null };
+function packageBytes(s) {
+  if (!s.compressed) return fs.readFileSync(s.file);
+  const st = fs.statSync(s.file);
+  const signature = `${st.size}:${st.mtimeMs}`;
+  if (unpacked.id === s.id && unpacked.signature === signature) return unpacked.buf;
+  unpacked = { id: null, signature: null, buf: null };   // let go of the last one before unpacking the next
+  const buf = PKG.unpack(fs.readFileSync(s.file));
+  unpacked = { id: s.id, signature, buf };
+  return buf;
+}
+
 // The turn list of a received package. Its turns are numbered 1, 2, 3... in the package (two
 // sessions can both have a turn #5); each item keeps where it came from ("origin").
 // The header is checked by lib/packages.js; a turn line that is not a usable record is skipped.
 function indexPackage(s, ctx) {
-  const buf = fs.readFileSync(s.file);
   const items = [];
   let header = null;
   let problem = null;
+  let buf;
+  try { buf = packageBytes(s); } catch (e) {
+    diag.note('PA-PACKAGE-BAD', `${s.name}: ${e.message}`);
+    return { items, header: null, problem: e.message, skipped: 0, cut: false, short: null };
+  }
   let skipped = 0;
   let cut = false;
   eachLine(buf, (start, end, line) => {
@@ -598,6 +619,12 @@ function sillyTavernNow() {
 
 // The full record for one item of the turn list.
 function readRecord(s, item) {
+  if (s.kind === 'package' && s.compressed) {
+    const [from, to] = item.at;
+    const t = PKG.readTurnLine(packageBytes(s).toString('utf8', from, to), Number.MAX_SAFE_INTEGER);
+    if (!t) throw new Error('turn line no longer readable');
+    return { ...t.rec, n: item.n };
+  }
   if (s.kind === 'package') {
     const fd = fs.openSync(s.file, 'r');
     try {
@@ -1102,6 +1129,7 @@ function exportQuery(url) {
     toN: num('toN'),
     run: String(url.searchParams.get('run') || '').slice(0, 80),
     untagged: url.searchParams.get('untagged') === '1',
+    compress: url.searchParams.get('compress') !== '0',   // compressed unless asked not to
     labels: url.searchParams.get('labels') !== '0',
     note: String(url.searchParams.get('note') || '').slice(0, PKG.LIMITS.senderNoteChars),
   };
@@ -1149,7 +1177,7 @@ function piecesFor(plan, folders) {
 
 // Stream the package: the header line, then one line per turn. Waits whenever the browser is
 // slower than the disk, so a large range never sits in memory.
-async function sendPackage(res, plan, labels, demo, note) {
+async function sendPackage(res, plan, labels, demo, note, compress) {
   const sessions = [];
   const index = new Map();
   for (const { s: sess, items } of plan.parts) {
@@ -1163,26 +1191,35 @@ async function sendPackage(res, plan, labels, demo, note) {
     senderNote: note || '',
     runTagPattern: settings.runTag ? settings.runTag.source : '',
   });
-  const name = PKG.packageFileName(plan.from, plan.to, plan.run);
+  const name = PKG.packageFileName(plan.from, plan.to, plan.run, compress);
   res.writeHead(200, {
-    'Content-Type': 'application/x-ndjson; charset=utf-8',
+    'Content-Type': compress ? 'application/octet-stream' : 'application/x-ndjson; charset=utf-8',
     'Content-Disposition': `attachment; filename="${name}"`,
     ...SECURITY_HEADERS,
   });
-  const write = line => (res.write(line + '\n') ? null : new Promise(r => res.once('drain', r)));
+  // Compressed: every line goes through Brotli on its way to the browser. Either way the writer waits
+  // whenever the next stage is full, so a large range never sits in memory.
+  let sink = res;
+  if (compress) {
+    sink = zlib.createBrotliCompress(PKG.compressOptions(plan.bytes));
+    sink.on('error', () => res.destroy());
+    res.on('close', () => { if (!sink.writableEnded) sink.destroy(); });
+    sink.pipe(res);
+  }
+  const write = line => (sink.write(line + '\n') ? null : new Promise(r => sink.once('drain', r)));
   await write(JSON.stringify(header));
   for (const { s: sess, items } of plan.parts) {
     const s = index.get(sess.id);
     for (const item of items) {
-      if (res.destroyed) return;   // the person cancelled the download
+      if (res.destroyed || sink.destroyed) return;   // the person cancelled the download
       let rec;
       try { rec = readRecord(sess, item); } catch (_) { continue; }   // a line that went bad meanwhile
       const wait = write(JSON.stringify({ s, n: item.n, ...(item.run ? { run: item.run } : {}), rec: PKG.withoutSecrets(rec) }));
       if (wait) await wait;
     }
   }
-  res.end();
-  console.log(`  package saved: ${plan.count} turn(s) from ${sessions.length} session(s)${plan.run ? ', run ' + plan.run : ''}`);
+  sink.end();
+  console.log(`  package saved${compress ? ' (compressed)' : ''}: ${plan.count} turn(s) from ${sessions.length} session(s)${plan.run ? ', run ' + plan.run : ''}`);
 }
 
 
@@ -1438,7 +1475,7 @@ function handleRequest(req, res) {
       const plan = exportPlan(q);
       if (plan.problem) return sendProblem(res, 400, 'PA-EXPORT-RANGE', plan.problem);
       const demo = !!plan.parts[0].s.demo;
-      sendPackage(res, plan, q.labels, demo, q.note).catch(e => {
+      sendPackage(res, plan, q.labels, demo, q.note, q.compress).catch(e => {
         diag.note('PA-EXPORT-FAILED', e.name);
         if (!res.headersSent) send(res, 500, { error: `could not save the package (${e.name})`, code: 'PA-EXPORT-FAILED' });
         else res.destroy();

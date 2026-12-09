@@ -122,7 +122,7 @@ function makeSession(name, tags, summaryExtra = {}) {
 
   // --- the package ----------------------------------------------------------------------
   const q = `from=${enc(id('session_2026-03-01T10-00-00-000Z'))}&fromN=10&to=${enc(id('session_2026-03-03T10-00-00-000Z'))}&toN=2`;
-  const res = await get(port, '/api/export?' + q);
+  const res = await get(port, '/api/export?compress=0&' + q);
   const fileName = ((res.headers['content-disposition'] || '').match(/filename="([^"]+)"/) || [])[1] || '';
   ok(res.status === 200 && /attachment/.test(res.headers['content-disposition'] || ''), 'the package is sent as a download');
   ok(PKG.PACKAGE_NAME_RE.test(fileName), 'its file name is one PromptAssay lists', fileName);
@@ -135,11 +135,11 @@ function makeSession(name, tags, summaryExtra = {}) {
   ok(header.pieces.length > 0 && header.pieces.every(pc => used.includes(pc.content.slice(0, 40)) || /\{\{/.test(pc.content)), 'it carries the pieces these turns used', header.pieces.length);
   const allPieces = JSON.parse(fs.readFileSync(path.join(DEMO, 'worlds', 'Lantern Coast.json'), 'utf8'));
   ok(header.pieces.length <= Object.keys(allPieces.entries).length + 6, 'and not the whole library by habit');
-  const bare = await get(port, '/api/export?' + q + '&labels=0');
+  const bare = await get(port, '/api/export?compress=0&' + q + '&labels=0');
   ok(PKG.readHeader(bare.body.split('\n')[0]).pieces.length === 0, 'labels off: no pieces');
-  const one = await get(port, `/api/export?from=${enc(id('session_2026-03-01T10-00-00-000Z'))}&run=beta`);
+  const one = await get(port, `/api/export?compress=0&from=${enc(id('session_2026-03-01T10-00-00-000Z'))}&run=beta`);
   ok(/_run-beta\.pa-package\.jsonl/.test(one.headers['content-disposition'] || '') && one.body.split('\n').filter(Boolean).length - 1 === Math.floor(n1 / 2), 'one run only: its name says so');
-  const badRange = await get(port, '/api/export?from=0:nothing');
+  const badRange = await get(port, '/api/export?compress=0&from=0:nothing');
   ok(badRange.status === 400 && badRange.json && badRange.json.code === 'PA-EXPORT-RANGE', 'a bad range is refused with its code');
 
   // --- reading a package back -----------------------------------------------------------
@@ -230,7 +230,7 @@ function makeSession(name, tags, summaryExtra = {}) {
   const keyDir = path.join(W, 'logs', 'session_2026-03-04T10-00-00-000Z');
   fs.mkdirSync(keyDir, { recursive: true });
   fs.writeFileSync(path.join(keyDir, 'records.jsonl'), JSON.stringify({ n: 1, request: { messages: [{ role: 'user', content: 'hi' }], api_key: 'sk-SECRET-123' }, reply: 'ok' }) + '\n');
-  const keyed = await get(port, `/api/export?from=${enc(id('session_2026-03-04T10-00-00-000Z'))}`);
+  const keyed = await get(port, `/api/export?compress=0&from=${enc(id('session_2026-03-04T10-00-00-000Z'))}`);
   ok(keyed.status === 200 && !keyed.body.includes('sk-SECRET-123'), 'a key sent in the request body is left out of the package');
 
   // --- 0.5.0.1 (design review 9 Dec): F1 settings kept, F2 cut short, F3 sender's tags, F4 untagged, sender's note ---
@@ -242,7 +242,7 @@ function makeSession(name, tags, summaryExtra = {}) {
     { n: 3, request: { messages: [{ role: 'system', content: 'none here either' }] }, reply: 'c' },
   ].map(r => JSON.stringify(r)).join('\n') + '\n');
   const sid5 = enc(id('session_2026-03-05T10-00-00-000Z'));
-  const setPkg = await get(port, `/api/export?from=${sid5}&note=${enc('it lost the plot at turn 2 <b>x</b>')}`);
+  const setPkg = await get(port, `/api/export?compress=0&from=${sid5}&note=${enc('it lost the plot at turn 2 <b>x</b>')}`);
   const setLines = setPkg.body.split('\n').filter(Boolean);
   const r1s = JSON.parse(setLines[1]).rec.request;
   ok(r1s.max_tokens === 300 && r1s.max_new_tokens === 300 && r1s.ban_eos_token === false && r1s.skip_special_tokens === true, 'F1: max_tokens and the other *token* settings are kept');
@@ -267,14 +267,50 @@ function makeSession(name, tags, summaryExtra = {}) {
   ok(cv.package.short && cv.package.short.got === 1 && cv.package.short.expected === 3, 'F2: a package cut short is noticed', JSON.stringify(cv.package.short));
   ok(!sv.package.short, 'F2: a whole package is not called short');
 
+  // --- 0.5.1.0: compressed packages ----------------------------------------------------------
+  const zlib = require('zlib');
+  const cq = `from=${enc(id('session_2026-03-01T10-00-00-000Z'))}&to=${enc(id('session_2026-03-03T10-00-00-000Z'))}`;
+  const plain = await get(port, '/api/export?compress=0&' + cq);
+  const packed = await H.request({ port, pathName: '/api/export?' + cq, raw: true });
+  const packedName = ((packed.headers['content-disposition'] || '').match(/filename="([^"]+)"/) || [])[1] || '';
+  ok(packed.status === 200 && packedName.endsWith('.pa-package.jsonl.br') && PKG.PACKAGE_NAME_RE.test(packedName), 'saving is compressed by default (.br)', packedName);
+  const packedBuf = Buffer.isBuffer(packed.body) ? packed.body : Buffer.from(packed.body, 'latin1');
+  const unpackedText = PKG.unpack(packedBuf).toString('utf8');
+  ok(unpackedText.split('\n').slice(1).join('\n') === plain.body.split('\n').slice(1).join('\n'), 'it unpacks to the same turns as the plain file');
+  ok(packedBuf.length * 3 < Buffer.byteLength(plain.body), 'and is several times smaller', `${Buffer.byteLength(plain.body)} -> ${packedBuf.length} bytes`);
+  fs.writeFileSync(path.join(W, 'imports', packedName), packedBuf);
+  const pl = (await get(port, '/api/sessions')).json.sessions.find(x => x.name === packedName);
+  ok(pl && pl.imported && !('file' in pl), 'a compressed package in the imports folder is listed');
+  const pv = (await get(port, '/api/session?id=' + enc(pl.id))).json;
+  ok(pv.items.length === unpackedText.split('\n').filter(Boolean).length - 1 && !pv.package.problem && !pv.package.short, 'it is read in full', pv.items.length);
+  const pr = (await get(port, `/api/record?id=${enc(pl.id)}&n=3`)).json;
+  ok(Array.isArray(pr.sections) && pr.libraryLoaded > 0, 'its turns are taken apart and labelled');
+  write('damaged.pa-package.jsonl.br', packedBuf.subarray(0, Math.floor(packedBuf.length / 2)));
+  const dv = (await get(port, '/api/session?id=' + enc('import:damaged.pa-package.jsonl.br'))).json;
+  ok(dv.items.length === 0 && /damaged/.test(dv.package.problem || ''), 'a damaged compressed file is said to be damaged', dv.package.problem);
+  write('notbrotli.pa-package.jsonl.br', 'just text, not compressed');
+  const nb = (await get(port, '/api/session?id=' + enc('import:notbrotli.pa-package.jsonl.br'))).json;
+  ok(nb.items.length === 0 && !!nb.package.problem, 'a .br file that is not compressed is refused');
+  const bomb = zlib.brotliCompressSync(Buffer.alloc(8 * 1024 * 1024));
+  let bombMsg = '';
+  try { PKG.unpack(bomb, 1024 * 1024); } catch (e) { bombMsg = e.message; }
+  ok(/unpacks to more than 1 MB/.test(bombMsg) && bomb.length < 10000, 'a small file that unpacks past the cap is refused before it is held (zip bomb)', `${bomb.length} bytes -> refused: ${bombMsg}`);
+  fs.writeFileSync(path.join(W, 'imports', 'huge.pa-package.jsonl.br'), Buffer.alloc(PKG.LIMITS.compressedBytes + 1));
+  const hugeListed = (await get(port, '/api/sessions')).json.sessions.some(x => x.name === 'huge.pa-package.jsonl.br');
+  ok(!hugeListed, 'a compressed package over 64 MB is not listed');
+  fs.rmSync(path.join(W, 'imports', 'huge.pa-package.jsonl.br'));
+  const back1 = (await get(port, `/api/record?id=${enc(pl.id)}&n=1`)).json;
+  const own1b = (await get(port, '/api/session?id=' + enc('import:' + fileName))).json;
+  ok(back1.sections && own1b.items.length > 0, 'switching between a compressed and a plain package still reads both');
+
   // --- nothing new can be posted or reached from elsewhere ------------------------------
-  const post = await H.request({ port, method: 'POST', pathName: '/api/export?' + q, body: { a: 1 }, headers: { origin: `http://127.0.0.1:${port}` } });
+  const post = await H.request({ port, method: 'POST', pathName: '/api/export?compress=0&' + q, body: { a: 1 }, headers: { origin: `http://127.0.0.1:${port}` } });
   ok(post.status === 405, 'POST to the export address is refused (read-only)', post.status);
   const upload = await H.request({ port, method: 'POST', pathName: '/api/import', body: { a: 1 }, headers: { origin: `http://127.0.0.1:${port}` } });
   ok(upload.status === 405, 'there is no upload address', upload.status);
-  const cross = await get(port, '/api/export?' + q, { 'sec-fetch-site': 'cross-site' });
+  const cross = await get(port, '/api/export?compress=0&' + q, { 'sec-fetch-site': 'cross-site' });
   ok(cross.status === 403, 'another site cannot make the browser fetch a package', cross.status);
-  const evilHost = await get(port, '/api/export?' + q, { host: 'evil.example:' + port });
+  const evilHost = await get(port, '/api/export?compress=0&' + q, { host: 'evil.example:' + port });
   ok(evilHost.status === 403, 'a strange Host header is refused (DNS rebinding)', evilHost.status);
   pa.proc.kill();
 

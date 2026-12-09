@@ -1,6 +1,6 @@
 # Security: ContextWeir and PromptAssay
 
-<!-- ContextWeir 0.6.0.0 and PromptAssay 0.5.0.1, built 9 Dec 2026. Part of the Wellspring tools.
+<!-- ContextWeir 0.6.0.0 and PromptAssay 0.5.1.0, built 9 Dec 2026. Part of the Wellspring tools.
      Directed by Harahel-Whot. Written by Claude Opus 5.5 (Anthropic).
      Licence: CC BY 4.0 (see LICENSE.txt). Source: https://github.com/Harahel-Whot/contextweir -->
 
@@ -40,7 +40,8 @@ problem found was fixed, each with a test that replays it. No human security aud
   settings; request fields whose names look like secrets (`api_key`, `token`...) are left out. A
   package you receive is read only from the imports folder (there is no upload; links there are not
   followed) and treated as untrusted: its header and every turn are rebuilt in a fixed shape,
-  clipped and size-limited before use (8 MB a turn, 50,000 turns, 5,000 labelling pieces), odd lines
+  clipped and size-limited before use (8 MB a turn, 50,000 turns, 5,000 labelling pieces; a compressed
+  package at most 64 MB and never unpacked past 512 MB, so a "zip bomb" is refused), odd lines
   are skipped, and the page shows all of it as plain text. Received files are never changed or run.
   Saving a package is an ordinary address in the window; a very old browser that does not say which
   site sent a request could be tricked by another site into saving one to your Downloads (it could

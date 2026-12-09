@@ -88,15 +88,15 @@ function makeSession(name, tags) {
     await b.shot(path.join(W, 'package_window.png'));
     const href = await js(`return document.querySelector('#exSave').getAttribute('href')`);
     ok(/^\/api\/export\?/.test(href) && href.includes('fromN=' + onShow), 'Save the package links to the download', href);
-    const body = await js(`const r = await fetch(${JSON.stringify(href)}); return { status: r.status, cd: r.headers.get('content-disposition'), text: await r.text() };`);
-    ok(body.status === 200 && /\.pa-package\.jsonl/.test(body.cd || ''), 'the link gives the package file');
+    const body = await js(`const r = await fetch(${JSON.stringify(href)}); const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return { status: r.status, cd: r.headers.get('content-disposition'), b64: btoa(s) };`);
+    ok(body.status === 200 && /\.pa-package\.jsonl\.br/.test(body.cd || ''), 'the link gives the package file, compressed by default');
     await js(`const n = document.querySelector('#exFromN'); n.value = '99999'; n.dispatchEvent(new Event('input')); const t = document.querySelector('#exToN'); const s = document.querySelector('#exToS'); s.value = ${JSON.stringify(s1)}; s.dispatchEvent(new Event('change')); t.value = '99999'; t.dispatchEvent(new Event('input'));`);
     ok(await waitJs(`document.querySelector('#exSave').classList.contains('off') && /no turns/.test(document.querySelector('#exPlan').textContent)`), 'an empty range: said plainly, Save is off');
     await js(`document.querySelector('#exClose').click();`);
 
     // A package dropped into the imports folder.
     const name = (body.cd.match(/filename="([^"]+)"/) || [])[1];
-    fs.writeFileSync(path.join(W, 'imports', name), body.text);
+    fs.writeFileSync(path.join(W, 'imports', name), Buffer.from(body.b64, 'base64'));
     await b.send('Page.navigate', { url: pa.url + '/' });
     ok(await waitJs(`[...document.querySelectorAll('#session option')].some(o => o.textContent.startsWith('imported:'))`), 'the received package is listed as imported');
     await js(`const s = document.querySelector('#session'); s.value = ${JSON.stringify('import:' + name)}; s.dispatchEvent(new Event('change'));`);
